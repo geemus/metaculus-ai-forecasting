@@ -138,7 +138,14 @@ puts format(
   n: questions.length, f: statuses.fetch(:forecasters, 0), e: statuses.fetch(:escaped, 0),
   t: statuses.fetch(:no_forecasters, 0), u: statuses.fetch(:unavailable, 0), c: community_count
 )
-puts 'No community aggregate on any question (expected for bot-only tournaments such as minibench).' if community_count.zero?
+if community_count.zero? && statuses.fetch(:unavailable, 0) == questions.length
+  # Seen on minibench mid-tournament: the bot's private comments and the
+  # community aggregate stay hidden until the tournament itself resolves.
+  puts 'No comments or community aggregate on any question: the tournament may not have resolved yet ' \
+       '(both stay hidden until it does). Only the submitted forecast can be scored.'
+elsif community_count.zero?
+  puts 'No community aggregate on any question (hidden until the tournament resolves, or a bot-only tournament).'
+end
 
 unless binary_scores.empty?
   print_table("Binary: log score (#{binary_scores.length} questions; baseline scale, higher is better)",
