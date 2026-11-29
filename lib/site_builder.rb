@@ -21,7 +21,7 @@ require_relative 'run_store'
 #                            summary and the resolution
 #
 # The data is loaded with fetch(), so the output must be served over HTTP
-# (`ruby -run -e httpd tmp/site`); full reasoning for every post is too large
+# (`rake site`, or site.rb --serve); full reasoning for every post is too large
 # to inline into one page.
 #
 # Values are normalized per type so the front end needs no parsing: a

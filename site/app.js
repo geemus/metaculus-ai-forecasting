@@ -613,7 +613,7 @@ async function route() {
     app.replaceChildren(h('p', { class: 'bad' }, `Failed to load: ${e.message}`),
       location.protocol === 'file:'
         ? h('p', {}, 'The data is loaded with fetch(), which browsers block over file://. Serve the folder instead: ',
-          h('code', {}, 'ruby -run -e httpd tmp/site'))
+          h('code', {}, 'rake site'))
         : null);
   }
 }

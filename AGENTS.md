@@ -32,9 +32,8 @@ ruby news.rb <post_id>
 # Generate consensus from existing forecasts
 ruby consensus.rb <post_id>
 
-# Build the local analysis site from the run store (--sync pulls from S3 first), then serve it
-ruby site.rb [--sync]
-python3 -m http.server 8080 -d tmp/site
+# Sync the run store from S3, build the analysis site and serve it on http://localhost:8080
+rake site          # rake site:tests keeps test questions; rake site:build skips serving
 
 # Use test question IDs (defined in lib/utility.rb) to avoid skip logic
 # Binary: 578, Numeric: 14333, Multiple Choice: 22427, Discrete: 38880
@@ -80,7 +79,7 @@ news.rb → tools_research.rb → forecast.rb (×3 forecasters) → revise_forec
 - **`lib/prompt_version.rb`** - Content hash of `lib/prompts.rb` + `lib/prompt_templates/*`. Each stage stamps it into its cached JSON when it generates (cached stages are reused across runs), the pipeline comment records it per stage in `<prompt_version>`, and the retro groups questions by it.
 - **`lib/run_record.rb`** / **`lib/run_store.rb`** - After a successful submission, `consensus.rb` writes one immutable JSON record of the whole run (question snapshot, news, research, every stage's raw response plus parsed value, submission) to `tmp/run_store/runs/{post_id}/{timestamp}-{run_id}.json`. Runs that end without a submission write a `status: "failed"` record instead (consensus.rb when its retries run out, otherwise `record_failure.rb` from the `record_failure` CI job). CI uploads it to S3 via OIDC once the `RUN_STORE_*` repo variables are set (see `docs/run_store.md`). Records are append-only; bump `RunRecord::SCHEMA_VERSION` when changing their shape.
 - **`lib/resolution_record.rb`** - Nightly resolution backfill (`backfill_resolutions.rb`, `.github/workflows/resolutions.yml`): for each resolved post the bot forecast in the tournaments in `tournaments.json`, writes the outcome, `status` (resolved / annulled / ambiguous), `score_data`, our final forecast and the community aggregate at close to `tmp/run_store/resolutions/{post_id}.json`, then CI uploads it like run records. Unlike run records, the key is overwritten in place (S3 versioning keeps history). Nightly runs only take posts resolved in the last 3 days; run with `--all` (the workflow's **all** input) to backfill or pick up a late re-resolution. Bump `ResolutionRecord::SCHEMA_VERSION` when changing the shape. `tournaments.json` (`lib/tournaments.rb`) is the single list of active tournaments, also read by `tournament.yml`.
-- **`lib/site_builder.rb`** / **`site.rb`** / **`site/`** - Local static analysis site over the run store (`docs/site.md`). `site.rb [--sync]` optionally `aws s3 sync`s `runs/` and `resolutions/` into `RUN_STORE_DIR`, then writes `tmp/site/`: the single-page app from `site/` (plain JS, hand-drawn SVG, no dependencies) plus `data/index.json` and `data/posts/{post_id}.json` (latest submitted run, run history, resolution). It must be served over HTTP, not opened via `file://`. Test questions are excluded unless `--include-tests`.
+- **`lib/site_builder.rb`** / **`site.rb`** / **`site/`** - Local static analysis site over the run store (`docs/site.md`). `rake site` (`site.rb --serve`) `aws s3 sync`s `runs/` and `resolutions/` into `RUN_STORE_DIR` when a bucket is known (`--bucket`, `RUN_STORE_BUCKET`, or the repo variable via `gh`), then writes `tmp/site/`: the single-page app from `site/` (plain JS, hand-drawn SVG, no dependencies) plus `data/index.json` and `data/posts/{post_id}.json` (latest submitted run, run history, resolution). It must be served over HTTP, not opened via `file://`; `--serve` uses the built-in `lib/site_server.rb`. Test questions are excluded unless `--include-tests`.
 - **`lib/utility.rb`** - File-based caching in `tmp/{post_id}/`. All prompts and outputs are cached for auditability.
 
 ### Question Types & Output Formats

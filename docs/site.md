@@ -8,27 +8,29 @@ and the bucket stays private.
 ## Build and view
 
 ```bash
-# Fetch records with your own AWS credentials, then build
-RUN_STORE_BUCKET=<bucket> ruby site.rb --sync
-
-# Or build from whatever is already in RUN_STORE_DIR (default tmp/run_store/)
-ruby site.rb
-
-# Serve it, then open http://localhost:8080
-python3 -m http.server 8080 -d tmp/site
-# or: gem install webrick && ruby -run -e httpd tmp/site
+rake site          # sync, build, and serve on http://localhost:8080
+rake site:tests    # the same, keeping test questions (578, 14333, 22427, 38880)
+rake site:build    # sync and build into tmp/site/ without serving
 ```
 
-Options: `--bucket NAME` (instead of `RUN_STORE_BUCKET`), `--include-tests`
-(keep the test questions, excluded by default), `--out DIR` (default
-`tmp/site/`). `--sync` runs `aws s3 sync` for `runs/` and `resolutions/`,
-so it needs the AWS CLI and read access (`s3:GetObject`, `s3:ListBucket`).
+- **Bucket:** taken from `--bucket`, else `RUN_STORE_BUCKET`, else the
+  repository's `RUN_STORE_BUCKET` Actions variable, read with `gh variable get`.
+  If you have `gh` logged in, nothing needs configuring.
+- **Sync:** when a bucket is known, `aws s3 sync` copies `runs/` and
+  `resolutions/` into `RUN_STORE_DIR` (default `tmp/run_store/`) first, using
+  your own AWS credentials (`s3:GetObject`, `s3:ListBucket`). It only fetches
+  new files. With no bucket, the site is built from what's already there.
+- **Serving:** `--serve` uses a small built-in server (`lib/site_server.rb`,
+  localhost only), so it needs no extra gem or Python. The page loads its data
+  with `fetch()`, which browsers block over `file://`, so it has to be served.
 
-The page loads its data with `fetch()`, which browsers block over `file://`,
-so it has to be served. Inlining everything into one HTML file isn't
-practical: each run record holds full news, research and seven LLM
-responses, so the data grows by a few hundred KB per question. The index
-stays small and each question's data is fetched only when you open it.
+`ruby site.rb --help` lists the options: `--[no-]sync`, `--bucket NAME`,
+`-t`/`--include-tests`, `-s`/`--serve [PORT]` and `--out DIR`.
+
+Inlining everything into one HTML file isn't practical: each run record holds
+full news, research and seven LLM responses, so the data grows by a few
+hundred KB per question. The index stays small and each question's data is
+fetched only when you open it.
 
 ## What's built
 
