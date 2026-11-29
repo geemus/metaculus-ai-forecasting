@@ -63,7 +63,8 @@ module ResolutionRecord
   AGGREGATION_METHODS = %w[recency_weighted unweighted].freeze
 
   # [method, latest] for the question's own aggregation method, else the first
-  # known method present. Bot tournaments (minibench) carry only `unweighted`.
+  # known method present. Metaculus hides the aggregate from the bot on our
+  # tournaments, so latest is nil in practice (see docs/run_store.md).
   def community_aggregate(question)
     aggregations = question['aggregations'] || {}
     method = [question['default_aggregation_method'], *AGGREGATION_METHODS].compact.find { |m| aggregations[m] }
