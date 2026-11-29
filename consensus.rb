@@ -15,6 +15,7 @@ exit if should_skip_forecast?(question, post_id)
 @mechanical_baseline = mechanical_baseline(question, @revised_forecasts)
 
 retries_remaining = 3
+submitted = false
 
 begin
   provider = :deepseek
@@ -32,20 +33,29 @@ begin
 
   question.submit(consensus, comment_text: CommentBuilder.build_pipeline_comment(post_id, question, consensus, @revised_forecasts))
 
-  # Durable record of this run for later analysis (CI uploads it to S3).
-  original_forecasts = begin
-    load_forecasts(post_id, type: 'forecast')
-  rescue StandardError => e
-    warn "WARNING: original forecasts unavailable for run record: #{e.message}"
-    []
-  end
-  key = RunRecord.save(post_id: post_id, question: question, consensus: consensus,
-                       forecasts: original_forecasts, revisions: @revised_forecasts,
-                       mechanical_baseline: @mechanical_baseline)
-  Formatador.display_line("[green]# Run record: #{key}[/]") if key
+  submitted = true
 rescue StandardError => e
   puts e.message
   puts "! Retries remaining: #{retries_remaining - 1}"
   cache_delete(post_id, 'forecasts/consensus.json')
   retry if (retries_remaining -= 1).positive?
+end
+
+# Durable record of this run for later analysis (CI uploads it to S3). It runs
+# outside the retry block above, so nothing here can trigger a resubmission.
+if submitted
+  begin
+    original_forecasts = begin
+      load_forecasts(post_id, type: 'forecast')
+    rescue StandardError => e
+      warn "WARNING: original forecasts unavailable for run record: #{e.message}"
+      []
+    end
+    key = RunRecord.save(post_id: post_id, question: question, consensus: consensus,
+                         forecasts: original_forecasts, revisions: @revised_forecasts,
+                         mechanical_baseline: @mechanical_baseline)
+    Formatador.display_line("[green]# Run record: #{key}[/]") if key
+  rescue StandardError => e
+    warn "WARNING: failed to record run: #{e.class}: #{e.message}"
+  end
 end
