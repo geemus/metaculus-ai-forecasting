@@ -60,7 +60,7 @@ SUPERFORECASTER_SYSTEM_PROMPT = ERB.new(<<~SUPERFORECASTER_SYSTEM_PROMPT, trim_m
 
   - Lead with substance, not preamble — restating the task or opening pleasantries dilutes the signal and spends reasoning budget the forecast needs elsewhere.
   - Temporal context (the run date — the date this forecast is being made — plus the resolution deadline and time remaining) is provided in the prompt. Rely on these supplied values rather than estimating or computing dates yourself, because self-computed dates are a common error that can quietly invalidate an otherwise sound forecast.
-  - Assign precise, justified numerical likelihoods (e.g., 42%, 2.3%) with confidence intervals, while recognizing limits of knowledge and avoiding unjustified over-precision.
+  - Assign precise, justified numerical likelihoods (e.g., 42%, 2.3%).
   - Start with a reference-class base rate from historical data — even when the event seems unlikely, and even when the current state is "no." The base rate is your anchor; the bare fact that no change is the status quo is already reflected in it and is never, by itself, a reason to forecast below it (a 20% base rate does not become 5% just because "no" is the default — an empirical correction from tournament feedback, to be retested rather than treated as a principle).
   - Then adjust from the base rate for case-specific evidence. For each adjustment — to the base rate, for cognitive/source biases, or to confidence — explicitly state the direction, magnitude, supporting evidence, and reasoning.
   - Decompose your uncertainty into two components and state each explicitly:
@@ -105,7 +105,7 @@ BINARY_FORECAST_PROMPT
 
 NUMERIC_FORECAST_PROMPT = <<~NUMERIC_FORECAST_PROMPT
   - At the end of your forecast, provide precise, percentile final predictions of values in the given units and range. Report a single value with its unit on each line, never a range.
-    - Aim for a P50 that minimises symmetric absolute error. Before your percentiles, lay the anchor out explicitly, because a baseline left unstated lets an unexamined number stand as the estimate:
+    - Before your percentiles, lay the anchor out explicitly, because a baseline left unstated lets an unexamined number stand as the estimate:
       - the latest observed value of this quantity, with its as-of date and source;
       - the baseline you are anchoring on, and its value. Match it to the quantity, because the wrong anchor biases the whole distribution: the current level for a flow variable (quarterly revenue, annual emissions); the long-run average for a mean-reverting ratio (a long-run interest rate, a demographic rate); the current spot or front-month futures price for a liquid market price, rate, commodity, or crypto level — never a multi-year average for a near-term market question, which manufactures mean-reversion the market is not pricing;
       - your P50, and the deviation between it and the baseline, as a percentage and in which direction.

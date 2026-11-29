@@ -250,10 +250,14 @@ class TestPrompts < Minitest::Test
     assert_includes prompt, 'moving below it requires the same named, case-specific evidence as moving above it'
   end
 
+  # The base rate is requested once, in decomposition step 1; the snapshot asks
+  # only for the status quo, so the two stay separate without a duplicate.
   def test_situation_snapshot_separates_base_rate_from_status_quo
     @research_output = 'research summary'
     prompt = prompt_with_type(nil, build_question(type: 'binary'), SHARED_FORECAST_PROMPT_TEMPLATE)
-    assert_includes prompt, 'and separately the status-quo outcome if nothing changed'
+    assert_includes prompt, 'commit to the outside-view probability'
+    assert_includes prompt, '- The status-quo outcome if nothing changed.'
+    refute_includes prompt, 'The reference-class base rate, stated as a probability'
   end
 
   # ─── research provenance: retrieval timestamp ──────────────────────────────
@@ -391,7 +395,6 @@ class TestPrompts < Minitest::Test
   def test_numeric_anchor_guidance_lives_only_in_numeric_prompt
     refute_includes SUPERFORECASTER_SYSTEM_PROMPT, 'mean-reverting'
     assert_includes NUMERIC_FORECAST_PROMPT, 'mean-reverting ratio'
-    assert_includes NUMERIC_FORECAST_PROMPT, 'symmetric absolute error'
   end
 
   def test_strongest_case_against_is_a_single_step
