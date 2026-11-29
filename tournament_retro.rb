@@ -14,6 +14,9 @@ coverage = Coverage.compute(
   Metaculus.list_closed_tournament_posts(tournament_id, forecaster_id: ENV.fetch('METACULUS_BOT_ID', nil)).map { |p| p['id'] }
 )
 Formatador.display_line(Coverage.report(coverage, tournament_id))
+unresolved_ids = Coverage.unresolved_ids(Metaculus.list_closed_tournament_posts(tournament_id, statuses: %w[open closed]))
+unresolved_report = Coverage.unresolved_report(unresolved_ids, tournament_id)
+Formatador.display_line(unresolved_report) if unresolved_report
 
 puts "NOTE: doesn't paginate, so will miss questions if there are more than 100"
 
@@ -25,13 +28,14 @@ end
 
 data = []
 prompt_versions = []
-missing_comments = 0
+missing_reasons = Hash.new(0)
 questions.reject! { |q| q.spot_peer_score.nil? }
 questions.sort_by!(&:spot_peer_score)
 questions.reverse!
 questions.each_with_index do |q, _i|
   comment_text = q.my_comment
-  missing_comments += 1 if comment_text.start_with?('Comments unavailable')
+  missing = comment_text.start_with?('Comments unavailable')
+  missing_reasons[comment_text] += 1 if missing
 
   # Extract structured sub-tags from pipeline comments
   research_summary = extract_xml(comment_text, 'research_summary').first
@@ -39,7 +43,7 @@ questions.each_with_index do |q, _i|
   forecasters = extract_full_elements(comment_text, 'forecaster')
   final_forecast = extract_xml(comment_text, 'probability', 'percentiles', 'probabilities').first
   prompt_version_element = extract_full_elements(comment_text, 'prompt_version').first
-  prompt_versions << PromptVersion.from_comment(comment_text)
+  prompt_versions << (missing ? PromptVersion::NO_COMMENT : PromptVersion.from_comment(comment_text))
 
   # Build structured comment section
   comment_tags = []
@@ -70,6 +74,24 @@ end
 
 Formatador.display "\n[bold][green]# Retro: Reviewing Scores(#{tournament_id})…[/] "
 
+missing_comments = missing_reasons.values.sum
+if missing_comments.positive?
+  warn "WARNING: comment data missing for #{missing_comments}/#{data.length} questions"
+  missing_reasons.each { |reason, n| warn "  #{n} × #{reason}" }
+end
+# Without comments the retro cannot attribute errors to stages or prompt
+# versions, so stop rather than pay for an outcome-only analysis that looks
+# like a full one. RETRO_ALLOW_MISSING_COMMENTS=1 runs it anyway.
+if data.any? && missing_comments * 2 > data.length && !ENV['RETRO_ALLOW_MISSING_COMMENTS']
+  hint = if unresolved_ids.any?
+           "#{unresolved_ids.length} question(s) are still unresolved, so comments are likely hidden " \
+             'until the tournament resolves; rerun then'
+         else
+           'fix comment fetching'
+         end
+  abort "ERROR: most comments are missing; #{hint}, or set RETRO_ALLOW_MISSING_COMMENTS=1 to run anyway"
+end
+
 forecaster_count = Provider::FORECASTERS.length
 forecaster_names = Provider::FORECASTERS.join(', ')
 comment_coverage = if data.empty? || missing_comments * 2 <= data.length
@@ -81,7 +103,6 @@ comment_coverage = if data.empty? || missing_comments * 2 <= data.length
                        Structured comment data is missing for #{missing_comments} of #{data.length} questions. With that little forecaster-level data, skip the provider, Delphi-revision, meta-forecaster, and research-quality analyses entirely and say so in one line — do not infer them from outcome patterns. Spend the analysis on the outcome data instead.
                      COVERAGE
                    end
-warn "WARNING: comment data missing for #{missing_comments}/#{data.length} questions" if missing_comments.positive?
 
 provider = :anthropic
 llm = Provider.new(provider, model: 'anthropic/claude-opus-5.5', system: '')
@@ -157,3 +178,4 @@ puts retro.content
 
 # Repeat at the end so it is the last thing on screen.
 Formatador.display_line(Coverage.report(coverage, tournament_id))
+Formatador.display_line(unresolved_report) if unresolved_report

@@ -142,6 +142,17 @@ class TestContinuousCdf < Minitest::Test
            "Both-open spiky CDF exceeds cap: max_step=#{max_step(cdf).round(6)}"
   end
 
+  # ─── open-bound tails ───────────────────────────────────────────────────────
+
+  # With percentiles inside the range, each open bound still carries ~1% of
+  # mass beyond it, so an out-of-range outcome is not scored as near-impossible.
+  def test_open_bounds_carry_tail_mass
+    q = build_question(range_min: 0, range_max: 10_000, open_lower: true, open_upper: true)
+    cdf = q.continuous_cdf(wide_percentiles)
+    assert_in_delta 0.01, cdf.first, 0.003
+    assert_in_delta 0.01, 1 - cdf.last, 0.003
+  end
+
   # ─── Metaculus submission rules ─────────────────────────────────────────────
 
   # Metaculus requires every CDF step to increase by at least 0.01 / 200.

@@ -134,6 +134,7 @@ class TestPromptVersion < Minitest::Test
     assert_includes section, '- `cur` (current — the prompts shown below): 2 questions'
     assert_includes section, '- `old`: 1 question'
     assert_includes section, '- `unknown`: 1 question'
-    assert_includes section, 'every Remove-or-merge proposal, on those questions alone'
+    assert_includes section, 'every outcome-based Remove-or-merge proposal, on those questions alone'
+    assert_includes section, '"no comment" means its pipeline comment could not be loaded'
   end
 end

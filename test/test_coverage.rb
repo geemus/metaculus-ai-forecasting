@@ -56,4 +56,17 @@ class TestCoverage < Minitest::Test
     assert_includes report, '[red]'
     assert_includes report, 'missed 2026-11-03: 2 — 3, 4'
   end
+
+  def test_unresolved_ids_skip_resolved_and_dedupe
+    posts = [{ 'id' => 3, 'status' => 'open' }, { 'id' => 1, 'status' => 'closed' },
+             { 'id' => 2, 'status' => 'resolved' }, { 'id' => 1, 'status' => 'closed' }]
+    assert_equal [1, 3], Coverage.unresolved_ids(posts)
+  end
+
+  def test_unresolved_report
+    assert_nil Coverage.unresolved_report([], 'minibench')
+    report = Coverage.unresolved_report([46_602, 46_604], 'minibench')
+    assert_includes report, '2 questions not yet resolved — 46602, 46604'
+    assert_includes report, 'until the tournament fully resolves'
+  end
 end

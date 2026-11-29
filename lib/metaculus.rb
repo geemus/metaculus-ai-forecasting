@@ -67,7 +67,8 @@ class Metaculus
   end
 
   # The bot's own comments on a post (including private ones, which the bot's
-  # token can read). Returns the `results` array, or [] on failure.
+  # token can read). Returns the `results` array; HTTP errors propagate so a
+  # failed fetch is not mistaken for a post with no comments.
   def get_comments(post_id)
     excon_response = with_retry do
       connection.get(
@@ -80,9 +81,6 @@ class Metaculus
       )
     end
     JSON.parse(excon_response.body)['results'] || []
-  rescue Excon::Error => e
-    puts e.response.inspect
-    []
   end
 
   # Text of the most recent, non-deleted top-level comment — the pipeline
@@ -94,13 +92,13 @@ class Metaculus
     comment && comment['text']
   end
 
-  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil)
-    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id)
+  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
+    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id, statuses: statuses)
   end
 
   # Every closed or resolved forecastable post in a tournament (paginated),
   # optionally only those forecaster_id forecast on. Used for coverage.
-  def list_closed_tournament_posts(tournament_id, forecaster_id: nil)
+  def list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
     posts = []
     offset = 0
     loop do
@@ -108,7 +106,7 @@ class Metaculus
         forecast_type: %w[binary discrete multiple_choice numeric].join(','),
         limit: 100,
         offset: offset,
-        statuses: %w[closed resolved],
+        statuses: statuses,
         tournaments: [tournament_id]
       }
       query[:forecaster_id] = forecaster_id if forecaster_id
@@ -220,6 +218,10 @@ class Metaculus
   # Wraps a post's question data for all four question types (binary, numeric,
   # discrete, multiple_choice): metadata, aggregates, resolution and scoring.
   class Question
+    # Percent of forecast mass placed beyond each open bound the forecaster's
+    # own percentiles stay inside of (see continuous_cdf).
+    OPEN_BOUND_TAIL_PERCENT = 1.0
+
     attr_accessor :data
 
     def initialize(data:)
@@ -312,13 +314,17 @@ class Metaculus
       end
 
       # set cdf values outside of range
+      # An open bound is pinned at OPEN_BOUND_TAIL_PERCENT from the end, so an
+      # outcome beyond it lands on ~1% of mass instead of ~0.1%: the log-score
+      # cost elsewhere is ~0.01, while a beyond-bound outcome no longer scores
+      # like a near-impossibility (46583 scored -113 at 0.2%).
       if scaling['open_lower_bound']
-        data[0.01 * data.keys.min] = lower_bound if lower_bound < data[data.keys.min]
+        data[OPEN_BOUND_TAIL_PERCENT] = lower_bound if lower_bound < data[data.keys.min]
       else
         data[0.0] = lower_bound
       end
       if scaling['open_upper_bound']
-        data[99.9] = upper_bound if upper_bound > data[data.keys.max]
+        data[100.0 - OPEN_BOUND_TAIL_PERCENT] = upper_bound if upper_bound > data[data.keys.max]
       else
         data[100.0] = upper_bound
       end
@@ -607,8 +613,9 @@ class Metaculus
 
       Metaculus.latest_comment_text(Metaculus.get_comments(post_id)) ||
         'Comments unavailable (no bot comment found on this post)'
-    rescue StandardError
-      'Comments unavailable (comment fetch failed)'
+    rescue StandardError => e
+      status = e.respond_to?(:response) && e.response ? " #{e.response.status}" : ''
+      "Comments unavailable (comment fetch failed: #{e.class}#{status})"
     end
 
     def submit(response, comment_text: nil)
