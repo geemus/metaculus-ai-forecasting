@@ -366,7 +366,7 @@ class Metaculus
       rescaled_inbound_mass = scale_upper_to - scale_lower_to
 
       y_values.each_with_index do |y, i|
-        location = i / (y_values.length - 1)
+        location = i.to_f / (y_values.length - 1)
         rescaled = (y - scale_lower_to) / rescaled_inbound_mass
         y_value = if scaling['open_lower_bound'] && scaling['open_upper_bound']
                     (0.988 * rescaled) + (0.01 * location) + 0.001

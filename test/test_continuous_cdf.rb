@@ -141,4 +141,18 @@ class TestContinuousCdf < Minitest::Test
     assert max_step(cdf) <= cap + 1e-6,
            "Both-open spiky CDF exceeds cap: max_step=#{max_step(cdf).round(6)}"
   end
+
+  # ─── Metaculus submission rules ─────────────────────────────────────────────
+
+  # Metaculus requires every CDF step to increase by at least 0.01 / 200.
+  def test_every_step_meets_minimum_increase
+    [[false, false], [true, false], [false, true], [true, true]].each do |open_lower, open_upper|
+      q = build_question(range_min: 0, range_max: 10_000, open_lower: open_lower, open_upper: open_upper)
+      [wide_percentiles, spiky_percentiles].each do |percentiles|
+        min_step = q.continuous_cdf(percentiles).each_cons(2).map { |a, b| b - a }.min
+        assert min_step >= (0.01 / 200) - 1e-9,
+               "open_lower=#{open_lower} open_upper=#{open_upper}: min step #{min_step}"
+      end
+    end
+  end
 end
