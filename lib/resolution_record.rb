@@ -34,6 +34,7 @@ module ResolutionRecord
   def build(post, tournaments: [], fetched_at: Time.now)
     question = Metaculus::Question.new(data: post)
     q = post['question']
+    method, aggregate = community_aggregate(q)
     {
       'schema_version' => SCHEMA_VERSION,
       'fetched_at' => fetched_at.utc.iso8601,
@@ -54,8 +55,19 @@ module ResolutionRecord
       'score_data' => q.dig('my_forecasts', 'score_data'),
       'my_forecast' => q.dig('my_forecasts', 'latest'),
       # After close, "latest" is the aggregate as it stood at close.
-      'community_aggregate' => q.dig('aggregations', 'recency_weighted', 'latest')
+      'community_aggregate_method' => method,
+      'community_aggregate' => aggregate
     }
+  end
+
+  AGGREGATION_METHODS = %w[recency_weighted unweighted].freeze
+
+  # [method, latest] for the question's own aggregation method, else the first
+  # known method present. Bot tournaments (minibench) carry only `unweighted`.
+  def community_aggregate(question)
+    aggregations = question['aggregations'] || {}
+    method = [question['default_aggregation_method'], *AGGREGATION_METHODS].compact.find { |m| aggregations[m] }
+    [method, method && aggregations.dig(method, 'latest')]
   end
 
   # resolved / annulled / ambiguous from the raw resolution. Older binary

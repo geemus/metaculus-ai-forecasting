@@ -11,14 +11,44 @@
       "scheduled_close_time": "2026-11-01T00:00:00Z",
       "actual_close_time": "2026-11-01T00:00:00Z",
       "actual_resolve_time": "2026-11-27T12:00:00Z",
-      "scaling": { "range_min": null, "range_max": null, "zero_point": null, "open_lower_bound": null, "open_upper_bound": null },
+      "scaling": {
+        "range_min": null,
+        "range_max": null,
+        "zero_point": null,
+        "open_lower_bound": null,
+        "open_upper_bound": null
+      },
       "my_forecasts": {
-        "latest": { "start_time": 1761000000, "end_time": null, "forecast_values": [0.3, 0.7] },
-        "score_data": { "spot_peer_score": 12.5, "spot_baseline_score": 48.5, "peer_score": 10.1, "baseline_score": 40.2, "coverage": 1.0 }
+        "latest": {
+          "start_time": 1761000000,
+          "end_time": null,
+          "forecast_values": [
+            0.3,
+            0.7
+          ]
+        },
+        "score_data": {
+          "spot_peer_score": 12.5,
+          "spot_baseline_score": 48.5,
+          "peer_score": 10.1,
+          "baseline_score": 40.2,
+          "coverage": 1.0
+        }
       },
       "aggregations": {
         "recency_weighted": {
-          "latest": { "start_time": 1761900000, "end_time": null, "forecaster_count": 41, "centers": [0.62], "forecast_values": [0.38, 0.62] }
+          "latest": {
+            "start_time": 1761900000,
+            "end_time": null,
+            "forecaster_count": 41,
+            "centers": [
+              0.62
+            ],
+            "forecast_values": [
+              0.38,
+              0.62
+            ]
+          }
         }
       }
     }
@@ -35,14 +65,44 @@
       "scheduled_close_time": "2026-11-10T00:00:00Z",
       "actual_close_time": "2026-11-10T00:00:00Z",
       "actual_resolve_time": "2026-11-28T00:00:00Z",
-      "scaling": { "range_min": 0, "range_max": 100, "zero_point": null, "open_lower_bound": false, "open_upper_bound": true },
+      "scaling": {
+        "range_min": 0,
+        "range_max": 100,
+        "zero_point": null,
+        "open_lower_bound": false,
+        "open_upper_bound": true
+      },
       "my_forecasts": {
-        "latest": { "start_time": 1762000000, "end_time": null, "forecast_values": [0.0, 0.25, 0.5, 0.75, 0.98] },
-        "score_data": { "spot_peer_score": -3.2, "spot_baseline_score": 5.0 }
+        "latest": {
+          "start_time": 1762000000,
+          "end_time": null,
+          "forecast_values": [
+            0.0,
+            0.25,
+            0.5,
+            0.75,
+            0.98
+          ]
+        },
+        "score_data": {
+          "spot_peer_score": -3.2,
+          "spot_baseline_score": 5.0
+        }
       },
       "aggregations": {
         "recency_weighted": {
-          "latest": { "forecaster_count": 30, "centers": [0.45], "interval_lower_bounds": [0.3], "interval_upper_bounds": [0.6] }
+          "latest": {
+            "forecaster_count": 30,
+            "centers": [
+              0.45
+            ],
+            "interval_lower_bounds": [
+              0.3
+            ],
+            "interval_upper_bounds": [
+              0.6
+            ]
+          }
         }
       }
     }
@@ -59,12 +119,41 @@
       "scheduled_close_time": "2026-11-12T00:00:00Z",
       "actual_close_time": "2026-11-12T00:00:00Z",
       "actual_resolve_time": "2026-11-28T06:00:00Z",
-      "scaling": { "range_min": -0.5, "range_max": 10.5, "zero_point": null, "open_lower_bound": false, "open_upper_bound": false },
-      "my_forecasts": {
-        "latest": { "forecast_values": [0.0, 0.1, 0.3, 0.6, 1.0] },
-        "score_data": { "spot_peer_score": 4.0 }
+      "scaling": {
+        "range_min": -0.5,
+        "range_max": 10.5,
+        "zero_point": null,
+        "open_lower_bound": false,
+        "open_upper_bound": false
       },
-      "aggregations": { "recency_weighted": { "latest": { "forecaster_count": 25, "centers": [0.3] } } }
+      "my_forecasts": {
+        "latest": {
+          "forecast_values": [
+            0.0,
+            0.1,
+            0.3,
+            0.6,
+            1.0
+          ]
+        },
+        "score_data": {
+          "spot_peer_score": 4.0
+        }
+      },
+      "aggregations": {
+        "unweighted": {
+          "history": [],
+          "latest": {
+            "forecaster_count": 25,
+            "centers": [
+              0.3
+            ]
+          },
+          "score_data": {},
+          "movement": null
+        }
+      },
+      "default_aggregation_method": "unweighted"
     }
   },
   {
@@ -76,16 +165,42 @@
       "type": "multiple_choice",
       "title": "Which option will win?",
       "resolution": "Option B",
-      "options": ["Option A", "Option B", "Option C"],
+      "options": [
+        "Option A",
+        "Option B",
+        "Option C"
+      ],
       "scheduled_close_time": "2026-11-15T00:00:00Z",
       "actual_close_time": "2026-11-15T00:00:00Z",
       "actual_resolve_time": "2026-11-29T00:00:00Z",
-      "scaling": { "range_min": null, "range_max": null },
-      "my_forecasts": {
-        "latest": { "forecast_values": [0.2, 0.5, 0.3] },
-        "score_data": { "spot_peer_score": 8.8 }
+      "scaling": {
+        "range_min": null,
+        "range_max": null
       },
-      "aggregations": { "recency_weighted": { "latest": { "forecaster_count": 19, "centers": [0.25, 0.55, 0.2] } } }
+      "my_forecasts": {
+        "latest": {
+          "forecast_values": [
+            0.2,
+            0.5,
+            0.3
+          ]
+        },
+        "score_data": {
+          "spot_peer_score": 8.8
+        }
+      },
+      "aggregations": {
+        "recency_weighted": {
+          "latest": {
+            "forecaster_count": 19,
+            "centers": [
+              0.25,
+              0.55,
+              0.2
+            ]
+          }
+        }
+      }
     }
   },
   {
@@ -100,8 +215,25 @@
       "scheduled_close_time": "2026-11-05T00:00:00Z",
       "actual_close_time": "2026-11-05T00:00:00Z",
       "actual_resolve_time": "2026-11-28T00:00:00Z",
-      "my_forecasts": { "latest": { "forecast_values": [0.6, 0.4] }, "score_data": {} },
-      "aggregations": { "recency_weighted": { "latest": { "forecaster_count": 12, "centers": [0.4] } } }
+      "my_forecasts": {
+        "latest": {
+          "forecast_values": [
+            0.6,
+            0.4
+          ]
+        },
+        "score_data": {}
+      },
+      "aggregations": {
+        "recency_weighted": {
+          "latest": {
+            "forecaster_count": 12,
+            "centers": [
+              0.4
+            ]
+          }
+        }
+      }
     }
   },
   {
@@ -113,11 +245,21 @@
       "type": "multiple_choice",
       "title": "Which ambiguous option?",
       "resolution": "ambiguous",
-      "options": ["A", "B"],
+      "options": [
+        "A",
+        "B"
+      ],
       "scheduled_close_time": "2026-10-01T00:00:00Z",
       "actual_close_time": "2026-10-01T00:00:00Z",
       "actual_resolve_time": "2026-10-20T00:00:00Z",
-      "my_forecasts": { "latest": { "forecast_values": [0.5, 0.5] } }
+      "my_forecasts": {
+        "latest": {
+          "forecast_values": [
+            0.5,
+            0.5
+          ]
+        }
+      }
     }
   }
 ]

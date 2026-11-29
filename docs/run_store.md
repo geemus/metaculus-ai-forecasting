@@ -91,7 +91,7 @@ paginated `Metaculus#list_closed_tournament_posts`. It writes
 | `options`, `scaling` | What's needed to read forecast values (multiple-choice labels, the CDF's range and bounds) |
 | `score_data` | Our `my_forecasts.score_data` as returned (spot peer score, baseline score, …); `null` or `{}` when unscored |
 | `my_forecast` | Our latest forecast as Metaculus has it (`my_forecasts.latest`) |
-| `community_aggregate` | `aggregations.recency_weighted.latest`, which after close is the aggregate at close |
+| `community_aggregate_method`, `community_aggregate` | `latest` from the question's `default_aggregation_method`, else whichever of `recency_weighted` or `unweighted` is present (bot tournaments such as minibench carry only `unweighted`); after close it is the aggregate at close |
 
 ## AWS setup
 

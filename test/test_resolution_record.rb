@@ -38,6 +38,7 @@ class TestResolutionRecord < Minitest::Test
     assert_in_delta 12.5, record.dig('score_data', 'spot_peer_score')
     assert_in_delta 40.2, record.dig('score_data', 'baseline_score'), 0.001, 'keeps every score field returned'
     assert_equal [0.3, 0.7], record.dig('my_forecast', 'forecast_values')
+    assert_equal 'recency_weighted', record['community_aggregate_method']
     assert_equal [0.62], record.dig('community_aggregate', 'centers')
     assert_equal 41, record.dig('community_aggregate', 'forecaster_count')
   end
@@ -62,6 +63,18 @@ class TestResolutionRecord < Minitest::Test
     assert_in_delta 4.0, record.dig('score_data', 'spot_peer_score')
   end
 
+  def test_aggregate_follows_the_questions_aggregation_method
+    record = build(9003) # minibench-style: only `unweighted`
+    assert_equal 'unweighted', record['community_aggregate_method']
+    assert_equal 25, record.dig('community_aggregate', 'forecaster_count')
+  end
+
+  def test_aggregate_falls_back_to_whichever_method_is_present
+    q = { 'aggregations' => { 'unweighted' => { 'latest' => { 'centers' => [0.5] } } } }
+    assert_equal ['unweighted', { 'centers' => [0.5] }], ResolutionRecord.community_aggregate(q)
+    assert_equal [nil, nil], ResolutionRecord.community_aggregate({})
+  end
+
   def test_multiple_choice_record_keeps_options
     record = build(9004)
     assert_equal 'multiple_choice', record['type']
@@ -83,6 +96,7 @@ class TestResolutionRecord < Minitest::Test
     record = build(9006)
     assert_equal 'ambiguous', record['status']
     assert_nil record['score_data']
+    assert_nil record['community_aggregate_method']
     assert_nil record['community_aggregate']
   end
 
