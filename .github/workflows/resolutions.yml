@@ -1,0 +1,71 @@
+name: Resolutions
+
+# Nightly resolution backfill into the run store (lib/resolution_record.rb,
+# docs/run_store.md). Scheduled runs record posts resolved in the last 3 days;
+# run it by hand with "all" to rewrite every resolved post (first backfill, or
+# to pick up a late re-resolution or annulment).
+on:
+  workflow_dispatch:
+    inputs:
+      all:
+        description: 'Rewrite every resolved post, not just the last 3 days'
+        type: boolean
+        default: false
+  schedule:
+    - cron: "47 7 * * *" # daily at 07:47 UTC
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC: assume the run store's AWS role without stored keys
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true # runs 'bundle install' and caches installed gems automatically
+      - run: bundle exec ruby backfill_resolutions.rb ${{ inputs.all && '--all' || '' }}
+        env:
+          METACULUS_BOT_API_TOKEN: ${{ secrets.METACULUS_BOT_API_TOKEN }}
+          METACULUS_BOT_ID: ${{ secrets.METACULUS_BOT_ID }}
+      # Same store and non-fatal upload as forecast.yml's run records.
+      # always(): records written before a failure still get uploaded.
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && hashFiles('tmp/run_store/**/*.json') != '' }}
+        continue-on-error: true
+        with:
+          name: resolution_records
+          path: tmp/run_store
+      - id: run_store_aws
+        uses: aws-actions/configure-aws-credentials@v4
+        if: ${{ always() && vars.RUN_STORE_BUCKET != '' && vars.RUN_STORE_ROLE_ARN != '' && hashFiles('tmp/run_store/**/*.json') != '' }}
+        continue-on-error: true
+        with:
+          role-to-assume: ${{ vars.RUN_STORE_ROLE_ARN }}
+          aws-region: ${{ vars.RUN_STORE_REGION || 'us-east-1' }}
+      - id: run_store_upload
+        if: ${{ always() && steps.run_store_aws.outcome == 'success' }}
+        continue-on-error: true
+        run: aws s3 cp tmp/run_store "s3://$RUN_STORE_BUCKET/" --recursive --no-progress
+        env:
+          RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+      # The steps above can't fail the job, so report problems as a warning
+      # on the run summary instead of a green step.
+      - if: ${{ always() }}
+        continue-on-error: true
+        run: .github/scripts/check_run_store_upload.sh
+        env:
+          RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+          RUN_STORE_ROLE_ARN: ${{ vars.RUN_STORE_ROLE_ARN }}
+          AWS_OUTCOME: ${{ steps.run_store_aws.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.run_store_upload.outcome }}
+          RECORD_GLOB: tmp/run_store/resolutions/*.json
+          RECORD_LABEL: Resolution records
+          # Most nights nothing new resolves.
+          ALLOW_EMPTY: '1'

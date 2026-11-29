@@ -92,13 +92,14 @@ class Metaculus
     comment && comment['text']
   end
 
-  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
-    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id, statuses: statuses)
+  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved], with_cp: false)
+    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id, statuses: statuses, with_cp: with_cp)
   end
 
   # Every closed or resolved forecastable post in a tournament (paginated),
-  # optionally only those forecaster_id forecast on. Used for coverage.
-  def list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
+  # optionally only those forecaster_id forecast on. Used for coverage and the
+  # resolution backfill; with_cp adds the community aggregate to each post.
+  def list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved], with_cp: false)
     posts = []
     offset = 0
     loop do
@@ -110,6 +111,7 @@ class Metaculus
         tournaments: [tournament_id]
       }
       query[:forecaster_id] = forecaster_id if forecaster_id
+      query[:with_cp] = true if with_cp
       excon_response = with_retry { connection.get(path: '/api/posts/', query: query) }
       results = JSON.parse(excon_response.body)['results'] || []
       posts.concat(results)

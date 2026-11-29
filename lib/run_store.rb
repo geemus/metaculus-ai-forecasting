@@ -8,10 +8,15 @@ require 'time'
 # S3-style paths:
 #
 #   runs/{post_id}/{recorded_at}-{run_id}.json
+#   resolutions/{post_id}.json
 #
-# Records are immutable and append-only: every run writes a new key and no key
-# is ever rewritten, so concurrent jobs never conflict and the layout copies
-# unchanged between backends (a local directory, a git branch, S3).
+# Run records are immutable and append-only: every run writes a new key and no
+# key is ever rewritten, so concurrent jobs never conflict and the layout
+# copies unchanged between backends (a local directory, a git branch, S3).
+#
+# Resolution records (see ResolutionRecord) are the exception: one known key
+# per post, overwritten when the backfill refetches it. In S3, bucket
+# versioning keeps the earlier copies.
 #
 # This is the local-filesystem backend. CI writes here, then the workflow
 # copies the directory to S3 with the AWS CLI, which keeps AWS credentials and
@@ -33,11 +38,17 @@ class RunStore
     "runs/#{post_id}/#{stamp}-#{run_id}.json"
   end
 
-  # Write a record. Raises if the key already exists, since records are
-  # immutable; a collision means two runs got the same id.
-  def put(key, data)
+  # Latest resolution of one post (overwritten in place; see ResolutionRecord).
+  def self.resolution_key(post_id)
+    "resolutions/#{post_id}.json"
+  end
+
+  # Write a record. Raises if the key already exists, since run records are
+  # immutable; a collision means two runs got the same id. Resolution records
+  # pass overwrite: true.
+  def put(key, data, overwrite: false)
     path = path_for(key)
-    raise ArgumentError, "RunStore key already exists: #{key}" if File.exist?(path)
+    raise ArgumentError, "RunStore key already exists: #{key}" if !overwrite && File.exist?(path)
 
     FileUtils.mkdir_p(File.dirname(path))
     File.write(path, JSON.pretty_generate(data))
