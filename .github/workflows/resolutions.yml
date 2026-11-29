@@ -43,7 +43,7 @@ jobs:
           name: resolution_records
           path: tmp/run_store
       - id: run_store_aws
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         if: ${{ always() && vars.RUN_STORE_BUCKET != '' && vars.RUN_STORE_ROLE_ARN != '' && hashFiles('tmp/run_store/**/*.json') != '' }}
         continue-on-error: true
         with:
