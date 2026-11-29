@@ -55,7 +55,7 @@ class TestSiteBuilder < Minitest::Test
   end
 
   def build(**)
-    rows = SiteBuilder.build(store: @store, out: @out, **)
+    rows = SiteBuilder.build(store: @store, out: @out, **)['posts']
     [rows, ->(id) { JSON.parse(File.read(File.join(@out, 'data', 'posts', "#{id}.json"))) }]
   end
 
@@ -98,6 +98,15 @@ class TestSiteBuilder < Minitest::Test
     assert_equal([1], rows.map { |r| r['post_id'] })
     rows, = build(include_tests: true)
     assert_equal [1, 578], rows.map { |r| r['post_id'] }.sort
+  end
+
+  def test_counts_say_what_was_read_and_excluded
+    put_run(run_record(578, '2026-11-01T00:00:00Z', type: 'binary', forecasts: {}, revisions: {}, consensus: 0.5, test_question: true))
+    put_run(failure(578, '2026-11-02T00:00:00Z', test_question: true))
+    index = SiteBuilder.build(store: @store, out: @out)
+    assert_empty index['posts']
+    assert_equal({ 'run_records' => 2, 'resolution_records' => 0, 'test_posts' => 1, 'test_posts_excluded' => 1 }, index['counts'])
+    assert_equal index['counts'], JSON.parse(File.read(File.join(@out, 'data', 'index.json')))['counts']
   end
 
   def test_stage_entries_are_compacted

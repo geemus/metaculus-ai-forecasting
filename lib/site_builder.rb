@@ -35,28 +35,34 @@ module SiteBuilder
 
   module_function
 
-  # Writes the site to out and returns the index rows.
+  # Writes the site to out and returns the index (rows under 'posts', and
+  # 'counts' of what was read and left out, so an empty site can say why).
   def build(store: RunStore.new, out: DEFAULT_OUT, include_tests: false, built_at: Time.now)
     runs = load_runs(store)
     resolutions = load_resolutions(store)
-    posts = runs.filter_map do |post_id, records|
-      next if !include_tests && records.any? { |r| r['test_question'] }
-
-      post(post_id, records, resolutions[post_id.to_s])
-    end
+    tests, kept = runs.partition { |_, records| records.any? { |r| r['test_question'] } }
+    kept += tests if include_tests
+    posts = kept.map { |post_id, records| post(post_id, records, resolutions[post_id.to_s]) }
     rows = posts.map { |p| p['summary'] }.sort_by { |r| r['latest_recorded_at'].to_s }.reverse
 
     FileUtils.rm_rf(File.join(out, 'data'))
     FileUtils.mkdir_p(File.join(out, 'data', 'posts'))
     APP_FILES.each { |file| FileUtils.cp(File.join(APP_DIR, file), File.join(out, file)) }
-    write_json(File.join(out, 'data', 'index.json'), {
-                 'built_at' => built_at.utc.iso8601,
-                 'store' => store.root,
-                 'include_tests' => include_tests,
-                 'posts' => rows
-               })
+    index = {
+      'built_at' => built_at.utc.iso8601,
+      'store' => File.expand_path(store.root),
+      'include_tests' => include_tests,
+      'counts' => {
+        'run_records' => runs.values.sum(&:length),
+        'resolution_records' => resolutions.length,
+        'test_posts' => tests.length,
+        'test_posts_excluded' => include_tests ? 0 : tests.length
+      },
+      'posts' => rows
+    }
+    write_json(File.join(out, 'data', 'index.json'), index)
     posts.each { |p| write_json(File.join(out, 'data', 'posts', "#{p['summary']['post_id']}.json"), p) }
-    rows
+    index
   end
 
   # { post_id => [records oldest first] }. Unreadable files are skipped with

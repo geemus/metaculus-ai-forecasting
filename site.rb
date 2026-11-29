@@ -8,7 +8,7 @@
 #   ruby site.rb --sync           # first `aws s3 sync` runs/ and resolutions/ from
 #                                 # RUN_STORE_BUCKET, with your own AWS credentials
 #   ruby site.rb --include-tests  # keep test questions (578, 14333, 22427, 38880)
-#   ruby -run -e httpd tmp/site   # then open http://localhost:8080
+#   python3 -m http.server 8080 -d tmp/site   # then open http://localhost:8080
 
 require 'optparse'
 
@@ -35,7 +35,13 @@ if options[:sync]
   end
 end
 
-rows = SiteBuilder.build(store: store, out: options[:out], include_tests: options[:include_tests])
-tests = options[:include_tests] ? '' : ' (test questions excluded)'
-Formatador.display_line("[green]# Site: #{rows.length} posts from #{store.root}#{tests} → #{options[:out]}[/]")
-Formatador.display_line("View: ruby -run -e httpd #{options[:out]}   (then open http://localhost:8080)")
+index = SiteBuilder.build(store: store, out: options[:out], include_tests: options[:include_tests])
+counts = index['counts']
+Formatador.display_line("[green]# Site: #{index['posts'].length} posts from #{index['store']} → #{options[:out]}[/]")
+Formatador.display_line("Read #{counts['run_records']} run records and #{counts['resolution_records']} resolution records.")
+Formatador.display_line("[yellow]Excluded #{counts['test_posts_excluded']} test-question posts; pass --include-tests to keep them.[/]") if counts['test_posts_excluded'].positive?
+if counts['run_records'].zero?
+  Formatador.display_line("[yellow]No run records under #{File.join(index['store'], 'runs')}. " \
+                          'Sync with --sync, or set RUN_STORE_DIR to where they are.[/]')
+end
+Formatador.display_line("View: python3 -m http.server 8080 -d #{options[:out]}   (then open http://localhost:8080)")

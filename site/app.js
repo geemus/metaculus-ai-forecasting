@@ -116,7 +116,9 @@ const filters = { q: '', type: '', tournament: '', prompt_version: '', resolutio
 async function loadIndex() {
   if (!indexData) indexData = await fetchJSON('data/index.json');
   document.getElementById('built').textContent =
-    `built ${date(indexData.built_at)} from ${indexData.store}${indexData.include_tests ? ' (incl. test questions)' : ''}`;
+    `built ${date(indexData.built_at)} from ${indexData.store}` +
+    (indexData.include_tests ? ' (incl. test questions)'
+      : indexData.counts && indexData.counts.test_posts_excluded ? ` (${indexData.counts.test_posts_excluded} test posts hidden)` : '');
   return indexData;
 }
 
@@ -158,7 +160,12 @@ function renderIndexBody() {
   if (!body) return;
   const posts = filtered(indexData.posts);
   if (!indexData.posts.length) {
-    body.replaceChildren(h('p', { class: 'muted' }, 'No run records found. Run ', h('code', {}, 'ruby site.rb --sync'), ' to fetch them.'));
+    const c = indexData.counts || {};
+    body.replaceChildren(c.test_posts_excluded
+      ? h('p', { class: 'muted' }, `All ${c.run_records} run records are for test questions (${c.test_posts_excluded} posts), which are hidden by default. Rebuild with `,
+        h('code', {}, 'ruby site.rb --include-tests'), ' to see them.')
+      : h('p', { class: 'muted' }, `No run records in ${indexData.store}/runs. Run `, h('code', {}, 'ruby site.rb --sync'),
+        ' to fetch them, or set RUN_STORE_DIR to where they are.'));
     return;
   }
   const resolved = posts.filter((p) => p.resolution_status === 'resolved');
