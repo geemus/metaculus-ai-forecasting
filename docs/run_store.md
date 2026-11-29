@@ -56,6 +56,12 @@ CI authenticates with GitHub OIDC, so there are no stored AWS keys. Until the
 repository variables below are set, the upload is skipped and records are
 kept only as short-lived Actions artifacts (`{post_id}.run_record`).
 
+The record and upload steps can't fail a run, so problems show up instead as a
+**Run store** warning on the workflow run's summary page
+(`.github/scripts/check_run_store_upload.sh`). It fires when a submitted or
+failed run wrote no record, when the variables aren't set, or when the AWS
+login or the upload fails. Runs skipped as already forecast stay silent.
+
 1. **Bucket**: create a private bucket (block all public access) and turn on
    versioning.
 2. **OIDC provider**: in IAM, add an identity provider of type OpenID Connect
