@@ -327,11 +327,24 @@ jobs:
         with:
           role-to-assume: ${{ vars.RUN_STORE_ROLE_ARN }}
           aws-region: ${{ vars.RUN_STORE_REGION || 'us-east-1' }}
-      - if: ${{ always() && steps.run_store_aws.outcome == 'success' }}
+      - id: run_store_upload
+        if: ${{ always() && steps.run_store_aws.outcome == 'success' }}
         continue-on-error: true
         run: aws s3 cp tmp/run_store "s3://$RUN_STORE_BUCKET/" --recursive --no-progress
         env:
           RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+      # The steps above can't fail the job, so report problems as a warning
+      # on the run summary instead of a green step.
+      - if: ${{ always() }}
+        continue-on-error: true
+        run: .github/scripts/check_run_store_upload.sh
+        env:
+          RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+          RUN_STORE_ROLE_ARN: ${{ vars.RUN_STORE_ROLE_ARN }}
+          AWS_OUTCOME: ${{ steps.run_store_aws.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.run_store_upload.outcome }}
+          # Runs skipped as already forecast write no record and no comment.
+          SUBMITTED_MARKER: tmp/${{ inputs.post_id }}/consensus/comment.json
       - run: |
           echo "$(cat tmp/${{ inputs.post_id }}/consensus/forecast.json | jq -r '.[] | .continuous_cdf // .probability_yes // .probability_yes_per_category')" >> $GITHUB_STEP_SUMMARY
       - run: |
@@ -388,8 +401,16 @@ jobs:
         with:
           role-to-assume: ${{ vars.RUN_STORE_ROLE_ARN }}
           aws-region: ${{ vars.RUN_STORE_REGION || 'us-east-1' }}
-      - if: ${{ steps.run_store_aws.outcome == 'success' }}
+      - id: run_store_upload
+        if: ${{ steps.run_store_aws.outcome == 'success' }}
         continue-on-error: true
         run: aws s3 cp tmp/run_store "s3://$RUN_STORE_BUCKET/" --recursive --no-progress
         env:
           RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+      - continue-on-error: true
+        run: .github/scripts/check_run_store_upload.sh
+        env:
+          RUN_STORE_BUCKET: ${{ vars.RUN_STORE_BUCKET }}
+          RUN_STORE_ROLE_ARN: ${{ vars.RUN_STORE_ROLE_ARN }}
+          AWS_OUTCOME: ${{ steps.run_store_aws.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.run_store_upload.outcome }}
