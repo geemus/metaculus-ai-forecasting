@@ -165,4 +165,5 @@ duckdb -c "select post_id, status, resolution, score_data.spot_peer_score
 aws s3api list-object-versions --bucket <BUCKET> --prefix resolutions/1234.json
 ```
 
-or in Ruby: `RunStore.new(root: './store').list('runs/')`.
+or in Ruby: `RunStore.new(root: './store').list('runs/')`. To browse them, build
+the local analysis site: `ruby site.rb --sync` (see [site.md](site.md)).
