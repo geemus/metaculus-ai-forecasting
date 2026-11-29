@@ -31,6 +31,14 @@ class TestStageScores < Minitest::Test
     assert_empty StageScores.parse_forecasters(nil)
   end
 
+  def test_comment_status
+    assert_equal :forecasters, StageScores.comment_status(COMMENT)
+    assert_equal :escaped, StageScores.comment_status('&lt;forecaster provider=&quot;openai&quot;&gt;')
+    assert_equal :no_forecasters, StageScores.comment_status('## Consensus only')
+    assert_equal :unavailable, StageScores.comment_status('Comments unavailable (comment fetch failed)')
+    assert_equal :unavailable, StageScores.comment_status(nil)
+  end
+
   def test_parse_number
     assert_in_delta 42.5, StageScores.parse_number('42.5%')
     assert_in_delta 1200.0, StageScores.parse_number('1.2e3 kt')

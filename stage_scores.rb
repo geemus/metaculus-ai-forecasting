@@ -17,6 +17,14 @@ puts "NOTE: doesn't paginate, so will miss questions if there are more than 100"
 
 def print_table(title, summary, score_label:, diff_label: 'vs submitted')
   puts "\n## #{title}\n\n"
+  # With nothing to compare against, the diff columns only restate the reference.
+  if summary.length <= 1
+    puts format('%<v>-36s %<n>4s %<s>10s', v: 'variant', n: 'n', s: score_label)
+    summary.each { |row| puts format('%<v>-36s %<n>4d %<s>10.2f', v: row[:variant], n: row[:n], s: row[:mean]) }
+    puts '(no other variants to compare; see the data coverage line above)'
+    return
+  end
+
   puts format('%<v>-36s %<n>4s %<s>10s   %<d>-14s', v: 'variant', n: 'n', s: score_label, d: diff_label)
   summary.sort_by { |row| -(row[:vs_reference] || -Float::INFINITY) }.each do |row|
     diff = row[:vs_reference] ? format('%<d>+.2f (n=%<n>d)', d: row[:vs_reference], n: row[:paired_n]) : '-'
@@ -25,8 +33,11 @@ def print_table(title, summary, score_label:, diff_label: 'vs submitted')
   end
 end
 
+# Same lookup the pipeline uses, including the synced-question fallback.
 def aggregation(question)
-  question.data.dig('question', 'aggregations', 'recency_weighted', 'latest')
+  question.send(:latest_aggregations)
+rescue StandardError
+  nil
 end
 
 def submitted_values(question)
@@ -41,6 +52,8 @@ numeric_errors = []
 numeric_logs = []
 coverage = { submitted: [], community: [] }
 mc_scores = []
+comment_statuses = []
+community_count = 0
 
 questions.each do |q|
   raw = q.data.dig('question', 'resolution').to_s.downcase
@@ -48,6 +61,8 @@ questions.each do |q|
   forecasters = StageScores.parse_forecasters(comment)
   version = PromptVersion.from_comment(comment)
   community = aggregation(q)
+  comment_statuses << StageScores.comment_status(comment)
+  community_count += 1 if community
   submitted = submitted_values(q)
 
   case q.type
@@ -116,6 +131,15 @@ end
 puts "\n# Stage scores: #{tournament_id} (#{questions.length} resolved questions with a bot forecast)"
 puts 'Community values are the latest aggregate, not the time-averaged one peer score uses.'
 
+statuses = comment_statuses.tally
+puts format(
+  'Data coverage: comments with <forecaster> %<f>d/%<n>d (escaped tags %<e>d, no tags %<t>d, unavailable %<u>d); ' \
+  'community aggregate %<c>d/%<n>d',
+  n: questions.length, f: statuses.fetch(:forecasters, 0), e: statuses.fetch(:escaped, 0),
+  t: statuses.fetch(:no_forecasters, 0), u: statuses.fetch(:unavailable, 0), c: community_count
+)
+puts 'No community aggregate on any question (expected for bot-only tournaments such as minibench).' if community_count.zero?
+
 unless binary_scores.empty?
   print_table("Binary: log score (#{binary_scores.length} questions; baseline scale, higher is better)",
               StageScores.summarize(binary_scores), score_label: 'mean')
@@ -124,6 +148,7 @@ unless binary_scores.empty?
   print_table('Binary: revised forecasts by model (log score)', StageScores.summarize(model_scores), score_label: 'mean')
 
   puts "\n## Binary: submitted vs community by prompt version\n\n"
+  puts '(no community aggregate to compare against)' if version_scores.none? { |r| r[:scores].key?('community') }
   version_scores.group_by { |r| r[:version] }.each do |version, rows|
     row = StageScores.summarize(rows, reference: 'community').find { |s| s[:variant] == 'submitted (consensus)' }
     next unless row && row[:vs_reference]

@@ -31,6 +31,18 @@ module StageScores
     end
   end
 
+  # How a question's comment parsed, for the diagnostics line: :unavailable
+  # (my_comment's fallback text), :forecasters (parsed), :escaped (the tags
+  # arrived HTML-escaped, so the parser can't see them), or :no_forecasters.
+  def comment_status(comment)
+    text = comment.to_s
+    return :unavailable if text.empty? || text.start_with?('Comments unavailable')
+    return :forecasters if parse_forecasters(text).any?
+    return :escaped if text.include?('&lt;forecaster')
+
+    :no_forecasters
+  end
+
   # Leading number of a formatted value: "42.5%" → 42.5, "1.2e3 kt" → 1200.0.
   def parse_number(value)
     Float(value.to_s.strip[/\A-?[\d.]+(?:e[-+]?\d+)?/i] || '', exception: false)
