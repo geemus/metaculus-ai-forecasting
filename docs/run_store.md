@@ -1,20 +1,25 @@
 # Run store
 
 Every submitted forecast writes one immutable JSON record (`lib/run_record.rb`)
-for later analysis and a future front end. CI uploads it to S3.
+for later analysis and a future front end. A nightly job adds each resolved
+question's outcome and score (`lib/resolution_record.rb`). CI uploads both to
+S3.
 
 ## Layout
 
 ```
 runs/{post_id}/{YYYYMMDDTHHMMSSZ}-{github_run_id}-{attempt}.json
+resolutions/{post_id}.json
 ```
 
-- Append-only: a key is written once and never rewritten, so parallel jobs
-  never conflict and the layout copies unchanged to another backend
-  (`aws s3 sync`, a git branch, a local directory).
-- Resolutions and scores arrive later and belong under a separate prefix
-  (e.g. `resolutions/{post_id}.json`) rather than edits to run records.
-- Readers branch on `schema_version`; old records are never rewritten.
+- `runs/` is append-only: a key is written once and never rewritten, so
+  parallel jobs never conflict and the layout copies unchanged to another
+  backend (`aws s3 sync`, a git branch, a local directory).
+- `resolutions/` holds one record per post at a known key, overwritten when
+  the post is refetched (see [Resolution records](#resolution-records)).
+  Resolutions arrive weeks after the forecast and can change, so they are kept
+  apart from run records rather than edited into them.
+- Readers branch on `schema_version`; old run records are never rewritten.
 
 ## Record contents (schema_version 1)
 
@@ -50,6 +55,44 @@ forecast write nothing.
 
 Locally, records land in `tmp/run_store/` (override with `RUN_STORE_DIR`).
 
+## Resolution records
+
+`backfill_resolutions.rb`, run nightly by `.github/workflows/resolutions.yml`,
+lists the resolved posts the bot forecast in each tournament in
+`tournaments.json` (the same list `tournament.yml` queries), using the
+paginated `Metaculus#list_closed_tournament_posts`. It writes
+`resolutions/{post_id}.json` for each post resolved in the last 3 days
+(`ResolutionRecord::WINDOW_DAYS`).
+
+- **Why one overwritten key:** readers always find the latest outcome at a
+  known path. The writer role can't read the bucket, so it can't skip
+  unchanged posts. Instead the window keeps nightly uploads to the few posts
+  that just resolved, each rewritten on about three nights and then left
+  alone.
+- **History** is in S3 bucket versioning. Re-resolutions are rare, so
+  versions are few. A synced or copied store holds only the latest record.
+  Reading earlier versions needs `s3:ListBucketVersions` and
+  `s3:GetObjectVersion`.
+- **Late changes** (a re-resolution or annulment after the window) are not
+  picked up automatically. Run the workflow by hand with **all** checked
+  (`--all`) to rewrite every resolved post. Do the same for the first
+  backfill.
+- **Annulled and ambiguous** questions get records with that `status`, so
+  coverage and scoring can exclude them explicitly.
+
+| Field (schema_version 1) | Contents |
+|---|---|
+| `fetched_at`, `run` | When this copy was fetched, and which CI run and commit |
+| `post_id`, `question_id`, `title`, `type` | Identity |
+| `tournaments` | Slugs from `tournaments.json` the post was listed under |
+| `status` | `resolved`, `annulled` or `ambiguous` (`-1` on older binary questions counts as ambiguous) |
+| `resolution`, `resolution_label` | Raw resolution as Metaculus returns it (`yes`/`no`, a number as a string, `below_lower_bound`/`above_upper_bound`, an option label) and `Question#resolution`'s label |
+| `actual_resolve_time`, `actual_close_time`, `scheduled_close_time` | Timing |
+| `options`, `scaling` | What's needed to read forecast values (multiple-choice labels, the CDF's range and bounds) |
+| `score_data` | Our `my_forecasts.score_data` as returned (spot peer score, baseline score, …); `null` or `{}` when unscored |
+| `my_forecast` | Our latest forecast as Metaculus has it (`my_forecasts.latest`) |
+| `community_aggregate` | `aggregations.recency_weighted.latest`, which after close is the aggregate at close |
+
 ## AWS setup
 
 CI authenticates with GitHub OIDC, so there are no stored AWS keys. Until the
@@ -60,7 +103,8 @@ The record and upload steps can't fail a run, so problems show up instead as a
 **Run store** warning on the workflow run's summary page
 (`.github/scripts/check_run_store_upload.sh`). It fires when a submitted or
 failed run wrote no record, when the variables aren't set, or when the AWS
-login or the upload fails. Runs skipped as already forecast stay silent.
+login or the upload fails. Runs skipped as already forecast stay silent, and
+so do resolution runs with nothing newly resolved.
 
 1. **Bucket**: create a private bucket (block all public access) and turn on
    versioning.
@@ -99,9 +143,11 @@ login or the upload fails. Runs skipped as already forecast stay silent.
    }
    ```
 
-   Reading jobs added later (resolution backfill, front-end build) need
-   `s3:GetObject` and `s3:ListBucket` on the bucket. Give them a separate role
-   or extend this one.
+   The resolution backfill needs nothing more: it only writes. Reading jobs
+   added later (a front-end build, scoring from the store) need
+   `s3:GetObject` and `s3:ListBucket` on the bucket, plus
+   `s3:ListBucketVersions` and `s3:GetObjectVersion` to read earlier copies of
+   a resolution. Give them a separate role or extend this one.
 4. **Repository variables** (Settings → Secrets and variables → Actions →
    Variables): `RUN_STORE_BUCKET`, `RUN_STORE_ROLE_ARN`, and optionally
    `RUN_STORE_REGION` (default `us-east-1`).
@@ -110,8 +156,13 @@ login or the upload fails. Runs skipped as already forecast stay silent.
 
 ```bash
 aws s3 sync s3://<BUCKET>/runs ./store/runs
+aws s3 sync s3://<BUCKET>/resolutions ./store/resolutions
 duckdb -c "select post_id, type, prompt_version, stages.consensus.value
            from read_json_auto('store/runs/**/*.json')"
+duckdb -c "select post_id, status, resolution, score_data.spot_peer_score
+           from read_json_auto('store/resolutions/*.json')"
+# earlier copies of one resolution
+aws s3api list-object-versions --bucket <BUCKET> --prefix resolutions/1234.json
 ```
 
 or in Ruby: `RunStore.new(root: './store').list('runs/')`.
