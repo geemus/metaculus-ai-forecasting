@@ -32,6 +32,9 @@ ruby news.rb <post_id>
 # Generate consensus from existing forecasts
 ruby consensus.rb <post_id>
 
+# Score each pipeline stage counterfactually on a tournament's resolved questions
+ruby stage_scores.rb <tournament_id>   # e.g. minibench
+
 # Use test question IDs (defined in lib/utility.rb) to avoid skip logic
 # Binary: 578, Numeric: 14333, Multiple Choice: 22427, Discrete: 38880
 ruby forecast.rb 578 openai
