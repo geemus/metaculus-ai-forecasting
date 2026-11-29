@@ -47,7 +47,7 @@ module ScoringFixtures
   end
 
   # A submitted run record. forecasts/revisions: { provider => entry }.
-  def run_record(post_id, type, forecasts:, revisions:, consensus:, submission: nil, recorded_at: '2026-11-01T00:00:00Z',
+  def run_record(post_id, type, forecasts:, revisions:, consensus:, submission: nil, recorded_at: '2026-11-01T00:00:00Z', # rubocop:disable Metrics/ParameterLists
                  prompt_version: 'v1', question_extra: {}, test_question: false, status: 'submitted')
     {
       'schema_version' => 1,
@@ -69,7 +69,7 @@ module ScoringFixtures
     }
   end
 
-  def resolution(post_id, type, raw, status: 'resolved', tournaments: %w[minibench], spot_baseline_score: nil)
+  def resolution(post_id, type, raw, status: 'resolved', tournaments: %w[minibench], spot_baseline_score: nil) # rubocop:disable Metrics/ParameterLists
     {
       'schema_version' => 1, 'post_id' => post_id, 'type' => type, 'status' => status,
       'resolution' => raw, 'tournaments' => tournaments,
