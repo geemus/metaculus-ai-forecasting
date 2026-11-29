@@ -42,8 +42,10 @@ A run that ends without a submission writes a failure record instead:
 `recorded_at`, `run`, `failed_stages` (workflow job names, or `consensus`
 when every consensus attempt failed), `error` (when known), and
 `question_id`/`title`/`type` if the question could be loaded. consensus.rb
-writes it when its retries run out; otherwise the `record_failure` job in
-`forecast.yml` writes it when any job fails. Runs skipped as already
+writes it when its retries run out, then exits 1; otherwise the
+`record_failure` job in `forecast.yml` writes it when any earlier job fails.
+A consensus job that fails before `consensus.rb` can record anything
+(checkout, setup) leaves no record. Runs skipped as already
 forecast write nothing.
 
 Locally, records land in `tmp/run_store/` (override with `RUN_STORE_DIR`).

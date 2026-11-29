@@ -312,20 +312,22 @@ jobs:
       # Durable run record (lib/run_record.rb). The artifact is a stopgap
       # that expires; S3 is the long-term store, used once the RUN_STORE_*
       # repository variables are set. Neither may fail a submitted forecast.
+      # always(): consensus.rb exits 1 after recording a failed run, and that
+      # failure record still needs uploading.
       - uses: actions/upload-artifact@v7
-        if: ${{ hashFiles('tmp/run_store/**/*.json') != '' }}
+        if: ${{ always() && hashFiles('tmp/run_store/**/*.json') != '' }}
         continue-on-error: true
         with:
           name: ${{ inputs.post_id }}.run_record
           path: tmp/run_store
       - id: run_store_aws
         uses: aws-actions/configure-aws-credentials@v4
-        if: ${{ vars.RUN_STORE_BUCKET != '' && vars.RUN_STORE_ROLE_ARN != '' && hashFiles('tmp/run_store/**/*.json') != '' }}
+        if: ${{ always() && vars.RUN_STORE_BUCKET != '' && vars.RUN_STORE_ROLE_ARN != '' && hashFiles('tmp/run_store/**/*.json') != '' }}
         continue-on-error: true
         with:
           role-to-assume: ${{ vars.RUN_STORE_ROLE_ARN }}
           aws-region: ${{ vars.RUN_STORE_REGION || 'us-east-1' }}
-      - if: ${{ steps.run_store_aws.outcome == 'success' }}
+      - if: ${{ always() && steps.run_store_aws.outcome == 'success' }}
         continue-on-error: true
         run: aws s3 cp tmp/run_store "s3://$RUN_STORE_BUCKET/" --recursive --no-progress
         env:
@@ -348,11 +350,15 @@ jobs:
           echo "$(cat tmp/${{ inputs.post_id }}/consensus/comment.json | jq -r '.text')" >> $GITHUB_STEP_SUMMARY
   # A run that fails before submitting leaves no run record from consensus.rb,
   # so write a failure record here; coverage can then tell "ran and failed"
-  # from "never ran". consensus.rb records its own retry exhaustion (it exits
-  # 0), so this job only fires when a job itself fails.
+  # from "never ran". When consensus is the only failed job, consensus.rb has
+  # already recorded it (with the error), so this job skips it.
   record_failure:
     needs: [news, research, forecasters, forecast, revise_forecast, consensus]
-    if: ${{ failure() && inputs.post_id }}
+    if: >-
+      ${{ failure() && inputs.post_id && (
+        needs.news.result == 'failure' || needs.research.result == 'failure' ||
+        needs.forecasters.result == 'failure' || needs.forecast.result == 'failure' ||
+        needs.revise_forecast.result == 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
