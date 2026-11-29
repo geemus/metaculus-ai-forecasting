@@ -92,13 +92,13 @@ class Metaculus
     comment && comment['text']
   end
 
-  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil)
-    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id)
+  def self.list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
+    new.list_closed_tournament_posts(tournament_id, forecaster_id: forecaster_id, statuses: statuses)
   end
 
   # Every closed or resolved forecastable post in a tournament (paginated),
   # optionally only those forecaster_id forecast on. Used for coverage.
-  def list_closed_tournament_posts(tournament_id, forecaster_id: nil)
+  def list_closed_tournament_posts(tournament_id, forecaster_id: nil, statuses: %w[closed resolved])
     posts = []
     offset = 0
     loop do
@@ -106,7 +106,7 @@ class Metaculus
         forecast_type: %w[binary discrete multiple_choice numeric].join(','),
         limit: 100,
         offset: offset,
-        statuses: %w[closed resolved],
+        statuses: statuses,
         tournaments: [tournament_id]
       }
       query[:forecaster_id] = forecaster_id if forecaster_id

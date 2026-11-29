@@ -42,6 +42,21 @@ module Coverage
     Result.new(total: posts.length, covered: posts.length - missed.length, missed: missed)
   end
 
+  # Ids of posts that have not resolved yet. Until a tournament fully resolves,
+  # Metaculus can keep the bot's private comments hidden, so a retro run early
+  # sees no comment data.
+  def self.unresolved_ids(posts)
+    posts.reject { |p| p['status'] == 'resolved' }.map { |p| p['id'] }.uniq.sort
+  end
+
+  def self.unresolved_report(ids, tournament_id)
+    return nil if ids.empty?
+
+    "[yellow]# Unresolved(#{tournament_id}): #{ids.length} question#{'s' unless ids.length == 1} " \
+      "not yet resolved — #{ids.join(', ')}. Private comments may stay hidden until the " \
+      'tournament fully resolves; rerun the retro then.[/]'
+  end
+
   def self.report(result, tournament_id)
     color = result.low? ? 'red' : 'green'
     lines = ["\n[bold][#{color}]# Coverage(#{tournament_id}): " \

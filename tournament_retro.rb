@@ -14,6 +14,9 @@ coverage = Coverage.compute(
   Metaculus.list_closed_tournament_posts(tournament_id, forecaster_id: ENV.fetch('METACULUS_BOT_ID', nil)).map { |p| p['id'] }
 )
 Formatador.display_line(Coverage.report(coverage, tournament_id))
+unresolved_ids = Coverage.unresolved_ids(Metaculus.list_closed_tournament_posts(tournament_id, statuses: %w[open closed]))
+unresolved_report = Coverage.unresolved_report(unresolved_ids, tournament_id)
+Formatador.display_line(unresolved_report) if unresolved_report
 
 puts "NOTE: doesn't paginate, so will miss questions if there are more than 100"
 
@@ -79,7 +82,15 @@ end
 # Without comments the retro cannot attribute errors to stages or prompt
 # versions, so stop rather than pay for an outcome-only analysis that looks
 # like a full one. RETRO_ALLOW_MISSING_COMMENTS=1 runs it anyway.
-abort 'ERROR: most comments are missing; fix comment fetching or set RETRO_ALLOW_MISSING_COMMENTS=1 to run anyway' if data.any? && missing_comments * 2 > data.length && !ENV['RETRO_ALLOW_MISSING_COMMENTS']
+if data.any? && missing_comments * 2 > data.length && !ENV['RETRO_ALLOW_MISSING_COMMENTS']
+  hint = if unresolved_ids.any?
+           "#{unresolved_ids.length} question(s) are still unresolved, so comments are likely hidden " \
+             'until the tournament resolves; rerun then'
+         else
+           'fix comment fetching'
+         end
+  abort "ERROR: most comments are missing; #{hint}, or set RETRO_ALLOW_MISSING_COMMENTS=1 to run anyway"
+end
 
 forecaster_count = Provider::FORECASTERS.length
 forecaster_names = Provider::FORECASTERS.join(', ')
@@ -167,3 +178,4 @@ puts retro.content
 
 # Repeat at the end so it is the last thing on screen.
 Formatador.display_line(Coverage.report(coverage, tournament_id))
+Formatador.display_line(unresolved_report) if unresolved_report
