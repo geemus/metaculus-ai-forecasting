@@ -48,6 +48,10 @@ module PromptVersion
     distinct.size == 1 ? distinct.first : 'mixed'
   end
 
+  # Version label for a question whose pipeline comment could not be loaded,
+  # kept distinct from "unknown" (a comment that predates stamping).
+  NO_COMMENT = 'no comment'
+
   # The overall version recorded in a pipeline comment's <prompt_version>
   # element: a hash, "mixed", or "unknown" when the comment predates stamping.
   def from_comment(text)
@@ -66,11 +70,11 @@ module PromptVersion
     <<~SECTION
       ## Prompt Versions
 
-      Each `<forecast>` carries a `<prompt_version>`: a hash of the prompt files that produced it. "unknown" means the forecast predates version stamping; "mixed" means its stages ran under different versions (the comment's `<prompt_version>` element lists each stage). The current version is `#{current}`.
+      Each `<forecast>` carries a `<prompt_version>`: a hash of the prompt files that produced it. "unknown" means the forecast predates version stamping; "no comment" means its pipeline comment could not be loaded, so its version is not known; "mixed" means its stages ran under different versions (the comment's `<prompt_version>` element lists each stage). The current version is `#{current}`.
 
       #{lines.join("\n")}
 
-      Only questions at the current version ran under the prompts shown below. Base claims that a current instruction is failing, and every Remove-or-merge proposal, on those questions alone. For questions at any other version, ask instead whether the current prompts would have prevented the error; if they already would, say so rather than recommending a change. If fewer than 3 questions are at the current version, say so and keep recommendations to patterns the current prompts do not already address.
+      Only questions at the current version ran under the prompts shown below. Base claims that a current instruction is failing, and every outcome-based Remove-or-merge proposal, on those questions alone; if none are at the current version, limit Remove-or-merge to textual duplications or conflicts with the Objective block, labelled as such. For questions at any other version, ask instead whether the current prompts would have prevented the error; if they already would, say so rather than recommending a change. If fewer than 3 questions are at the current version, say so and keep recommendations to patterns the current prompts do not already address.
     SECTION
   end
 end

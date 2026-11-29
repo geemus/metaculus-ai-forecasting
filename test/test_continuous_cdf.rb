@@ -141,4 +141,29 @@ class TestContinuousCdf < Minitest::Test
     assert max_step(cdf) <= cap + 1e-6,
            "Both-open spiky CDF exceeds cap: max_step=#{max_step(cdf).round(6)}"
   end
+
+  # ─── open-bound tails ───────────────────────────────────────────────────────
+
+  # With percentiles inside the range, each open bound still carries ~1% of
+  # mass beyond it, so an out-of-range outcome is not scored as near-impossible.
+  def test_open_bounds_carry_tail_mass
+    q = build_question(range_min: 0, range_max: 10_000, open_lower: true, open_upper: true)
+    cdf = q.continuous_cdf(wide_percentiles)
+    assert_in_delta 0.01, cdf.first, 0.003
+    assert_in_delta 0.01, 1 - cdf.last, 0.003
+  end
+
+  # ─── Metaculus submission rules ─────────────────────────────────────────────
+
+  # Metaculus requires every CDF step to increase by at least 0.01 / 200.
+  def test_every_step_meets_minimum_increase
+    [[false, false], [true, false], [false, true], [true, true]].each do |open_lower, open_upper|
+      q = build_question(range_min: 0, range_max: 10_000, open_lower: open_lower, open_upper: open_upper)
+      [wide_percentiles, spiky_percentiles].each do |percentiles|
+        min_step = q.continuous_cdf(percentiles).each_cons(2).map { |a, b| b - a }.min
+        assert min_step >= (0.01 / 200) - 1e-9,
+               "open_lower=#{open_lower} open_upper=#{open_upper}: min step #{min_step}"
+      end
+    end
+  end
 end
