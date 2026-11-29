@@ -20,8 +20,10 @@ runs/{post_id}/{YYYYMMDDTHHMMSSZ}-{github_run_id}-{attempt}.json
 
 | Field | Contents |
 |---|---|
+| `status` | `submitted` (this table) or `failed` (see below) |
 | `post_id`, `question_id`, `title`, `type`, `test_question` | Identity |
-| `recorded_at`, `run`, `prompt_version` | When, which CI run and commit, which prompts |
+| `recorded_at`, `run` | When, and which CI run and commit |
+| `prompt_versions`, `prompt_version` | The version each stage (research, forecast, revision, consensus) actually ran under, and the one they share or `mixed`. Stages are cached per post and reused, so they can predate the commit in `run`. |
 | `question` | Full Metaculus post at forecast time, including the community aggregate |
 | `news` | `summary` (news_summary.md) and `items` (news.json) |
 | `research` | Raw research response |
@@ -34,6 +36,15 @@ Raw responses keep `model`, the serving host (`provider`), `usage` (tokens and
 cost) and `prompt_version`. `value` is a probability (binary), percentile →
 value map with string keys (numeric/discrete), or option → probability map
 (multiple choice); `null` if it couldn't be parsed.
+
+A run that ends without a submission writes a failure record instead:
+`schema_version`, `status: "failed"`, `post_id`, `test_question`,
+`recorded_at`, `run`, `failed_stages` (workflow job names, or `consensus`
+when every consensus attempt failed), `error` (when known), and
+`question_id`/`title`/`type` if the question could be loaded. consensus.rb
+writes it when its retries run out; otherwise the `record_failure` job in
+`forecast.yml` writes it when any job fails. Runs skipped as already
+forecast write nothing.
 
 Locally, records land in `tmp/run_store/` (override with `RUN_STORE_DIR`).
 

@@ -26,19 +26,17 @@ module RunRecord
 
   def build(post_id:, question:, consensus:, forecasts:, revisions:, # rubocop:disable Metrics/ParameterLists
             mechanical_baseline: nil, recorded_at: Time.now)
-    {
-      'schema_version' => SCHEMA_VERSION,
-      'post_id' => post_id.to_s.match?(/\A\d+\z/) ? post_id.to_i : post_id.to_s,
+    research = cached_json(post_id, 'research.json')
+    stage_versions = prompt_versions(research, forecasts, revisions, consensus)
+    header(post_id, recorded_at, status: 'submitted').merge(
       'question_id' => question.id,
       'title' => question.title,
       'type' => question.type,
-      'test_question' => TestQuestions.test_question?(post_id),
-      'recorded_at' => recorded_at.utc.iso8601,
-      'run' => run_metadata,
-      'prompt_version' => PromptVersion::CURRENT,
+      'prompt_version' => PromptVersion.summary(stage_versions),
+      'prompt_versions' => stage_versions,
       'question' => question.data,
       'news' => news(post_id),
-      'research' => cached_json(post_id, 'research.json'),
+      'research' => research,
       'stages' => {
         'forecast' => stage(question, forecasts),
         'revision' => stage(question, revisions),
@@ -49,18 +47,64 @@ module RunRecord
         'forecast' => cached_json(post_id, 'consensus/forecast.json'),
         'comment' => cached_json(post_id, 'consensus/comment.json')&.fetch('text', nil)
       }
-    }
+    )
+  end
+
+  # A run that ended without a submission. Kept minimal, since whatever failed
+  # may also have kept the question or stage outputs from loading; it lets
+  # coverage tell "ran and failed" from "never ran".
+  def build_failure(post_id:, failed_stages:, error: nil, question: nil, recorded_at: Time.now)
+    record = header(post_id, recorded_at, status: 'failed')
+    record['failed_stages'] = Array(failed_stages).map(&:to_s)
+    record['error'] = error
+    if question
+      record['question_id'] = question.id
+      record['title'] = question.title
+      record['type'] = question.type
+    end
+    record
   end
 
   # Build and store a record, returning its key. Never raises: a failure to
   # record must not fail a forecast that has already been submitted.
   def save(store: RunStore.new, recorded_at: Time.now, **)
-    record = build(recorded_at: recorded_at, **)
+    put(store, build(recorded_at: recorded_at, **), recorded_at)
+  end
+
+  # Build and store a failure record, returning its key. Never raises.
+  def save_failure(store: RunStore.new, recorded_at: Time.now, **)
+    put(store, build_failure(recorded_at: recorded_at, **), recorded_at)
+  end
+
+  def put(store, record, recorded_at)
     key = RunStore.run_key(record['post_id'], recorded_at: recorded_at, run_id: run_id)
     store.put(key, record)
   rescue StandardError => e
     warn "WARNING: failed to save run record: #{e.class}: #{e.message}"
     nil
+  end
+
+  def header(post_id, recorded_at, status:)
+    {
+      'schema_version' => SCHEMA_VERSION,
+      'status' => status,
+      'post_id' => post_id.to_s.match?(/\A\d+\z/) ? post_id.to_i : post_id.to_s,
+      'test_question' => TestQuestions.test_question?(post_id),
+      'recorded_at' => recorded_at.utc.iso8601,
+      'run' => run_metadata
+    }
+  end
+
+  # The version each stage actually ran under. Stage outputs are cached per
+  # post and reused, so they can predate the code running consensus.
+  def prompt_versions(research, forecasts, revisions, consensus)
+    research_response = research && Response.new(:open_router, json: research.to_json)
+    PromptVersion.by_stage(
+      'research' => [research_response],
+      'forecast' => forecasts,
+      'revision' => revisions,
+      'consensus' => [consensus]
+    )
   end
 
   # CI runs are identified by run id and attempt (a re-run of the same

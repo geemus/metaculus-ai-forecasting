@@ -58,18 +58,13 @@ module CommentBuilder
     rescue StandardError
       nil
     end
-    stages = {
+    stages = PromptVersion.by_stage(
       'research' => [research],
       'forecast' => load_original_forecasts(post_id),
       'revision' => revised_forecasts,
       'consensus' => [consensus_response]
-    }.transform_values do |responses|
-      versions = responses.map { |r| r&.prompt_version || 'unknown' }.uniq
-      versions.empty? ? 'unknown' : versions.join(',')
-    end
-
-    distinct = stages.values.flat_map { |v| v.split(',') }.uniq
-    summary = distinct.size == 1 ? distinct.first : 'mixed'
+    )
+    summary = PromptVersion.summary(stages)
     attrs = stages.map { |stage, version| %(#{stage}="#{xml_escape(version)}") }
     commit = consensus_response.respond_to?(:data) && consensus_response.data['commit']
     attrs << %(commit="#{xml_escape(commit)}") if commit

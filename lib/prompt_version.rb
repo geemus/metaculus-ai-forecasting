@@ -32,6 +32,22 @@ module PromptVersion
     { 'prompt_version' => CURRENT, 'commit' => ENV['GITHUB_SHA']&.slice(0, 7) }.compact
   end
 
+  # Per-stage versions from { stage => [response-or-nil, ...] }. A stage whose
+  # responses disagree lists each version comma-separated; a response cached
+  # before stamping existed (or missing entirely) reads as "unknown".
+  def by_stage(stage_responses)
+    stage_responses.transform_values do |responses|
+      versions = responses.map { |r| r&.prompt_version || 'unknown' }.uniq
+      versions.empty? ? 'unknown' : versions.join(',')
+    end
+  end
+
+  # The one version every stage shares, or "mixed" when they differ.
+  def summary(stage_versions)
+    distinct = stage_versions.values.flat_map { |v| v.split(',') }.uniq
+    distinct.size == 1 ? distinct.first : 'mixed'
+  end
+
   # The overall version recorded in a pipeline comment's <prompt_version>
   # element: a hash, "mixed", or "unknown" when the comment predates stamping.
   def from_comment(text)

@@ -144,3 +144,71 @@ class TestRunRecord < Minitest::Test
     assert_match(/failed to save run record/, err)
   end
 end
+
+class TestRunRecordStatusAndVersions < Minitest::Test
+  POST_ID = 'test_run_record_status'
+
+  def setup
+    init_cache(POST_ID)
+    @dir = Dir.mktmpdir
+    @store = RunStore.new(root: @dir)
+  end
+
+  def teardown
+    FileUtils.rm_rf("./tmp/#{POST_ID}")
+    FileUtils.rm_rf(@dir)
+  end
+
+  def binary(provider, pct, version: nil)
+    data = { 'choices' => [{ 'message' => { 'content' => "<probability>\n#{pct}%\n</probability>" } }] }
+    data['prompt_version'] = version if version
+    Response.new(provider, json: data.to_json)
+  end
+
+  def question
+    Metaculus::Question.new(data: { 'id' => 1, 'question' => { 'id' => 2, 'type' => 'binary', 'title' => 'Will X?' } })
+  end
+
+  def build(forecast_version:, consensus_version:)
+    File.write(cache_path(POST_ID, 'research.json'), { 'choices' => [], 'prompt_version' => forecast_version }.to_json)
+    RunRecord.build(post_id: POST_ID, question: question, consensus: binary(:deepseek, 40, version: consensus_version),
+                    forecasts: [binary(:openai, 30, version: forecast_version)],
+                    revisions: [binary(:openai, 35, version: consensus_version)])
+  end
+
+  def test_submitted_record_has_status
+    assert_equal 'submitted', build(forecast_version: 'a', consensus_version: 'a')['status']
+  end
+
+  def test_prompt_version_reflects_each_stage_not_current_code
+    record = build(forecast_version: 'old', consensus_version: 'new')
+    assert_equal({ 'research' => 'old', 'forecast' => 'old', 'revision' => 'new', 'consensus' => 'new' },
+                 record['prompt_versions'])
+    assert_equal 'mixed', record['prompt_version']
+  end
+
+  def test_shared_prompt_version_is_reported
+    assert_equal 'same', build(forecast_version: 'same', consensus_version: 'same')['prompt_version']
+  end
+
+  def test_failure_record
+    record = RunRecord.build_failure(post_id: POST_ID, failed_stages: %w[research], error: 'boom', question: question)
+    assert_equal 'failed', record['status']
+    assert_equal %w[research], record['failed_stages']
+    assert_equal 'boom', record['error']
+    assert_equal 'Will X?', record['title']
+    assert record['run'], 'run metadata kept'
+  end
+
+  def test_failure_record_without_question
+    record = RunRecord.build_failure(post_id: POST_ID, failed_stages: [])
+    assert_equal 'failed', record['status']
+    refute record.key?('title')
+  end
+
+  def test_save_failure_writes_under_post_prefix
+    key = RunRecord.save_failure(store: @store, post_id: POST_ID, failed_stages: %w[consensus])
+    assert_match %r{\Aruns/#{POST_ID}/}, key
+    assert_equal 'failed', @store.get(key)['status']
+  end
+end

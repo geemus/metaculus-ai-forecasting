@@ -16,6 +16,7 @@ exit if should_skip_forecast?(question, post_id)
 
 retries_remaining = 3
 submitted = false
+last_error = nil
 
 begin
   provider = :deepseek
@@ -35,6 +36,7 @@ begin
 
   submitted = true
 rescue StandardError => e
+  last_error = "#{e.class}: #{e.message}"
   puts e.message
   puts "! Retries remaining: #{retries_remaining - 1}"
   cache_delete(post_id, 'forecasts/consensus.json')
@@ -58,4 +60,10 @@ if submitted
   rescue StandardError => e
     warn "WARNING: failed to record run: #{e.class}: #{e.message}"
   end
+else
+  # Every consensus attempt failed, so nothing was submitted. The script still
+  # exits 0 (unchanged behavior), so record the failure here; CI's
+  # record_failure job only sees jobs that themselves fail.
+  key = RunRecord.save_failure(post_id: post_id, failed_stages: ['consensus'], error: last_error, question: question)
+  Formatador.display_line("[red]# Run record (failed): #{key}[/]") if key
 end
