@@ -4,11 +4,12 @@ require 'fileutils'
 require 'json'
 require 'time'
 
-require_relative 'aggregation'
 require_relative 'asknews'
 require_relative 'metaculus'
 require_relative 'resolution_record'
 require_relative 'run_store'
+require_relative 'run_store_reader'
+require_relative 'scoring'
 
 # Builds the static analysis site (site.rb) from a run store: copies the
 # single-page app in site/ to the output directory and writes the JSON it
@@ -38,11 +39,13 @@ module SiteBuilder
   # Writes the site to out and returns the index (rows under 'posts', and
   # 'counts' of what was read and left out, so an empty site can say why).
   def build(store: RunStore.new, out: DEFAULT_OUT, include_tests: false, built_at: Time.now)
-    runs = load_runs(store)
-    resolutions = load_resolutions(store)
+    # Load test posts too: the index counts them even when they're left out.
+    reader = RunStoreReader.new(store: store, include_tests: true)
+    runs = reader.runs_by_post
+    resolutions = reader.resolutions
     tests, kept = runs.partition { |_, records| records.any? { |r| r['test_question'] } }
     kept += tests if include_tests
-    posts = kept.map { |post_id, records| post(post_id, records, resolutions[post_id.to_s]) }
+    posts = kept.map { |post_id, records| post(post_id.to_s, records, resolutions[post_id]) }
     rows = posts.map { |p| p['summary'] }.sort_by { |r| r['latest_recorded_at'].to_s }.reverse
 
     FileUtils.rm_rf(File.join(out, 'data'))
@@ -63,29 +66,6 @@ module SiteBuilder
     write_json(File.join(out, 'data', 'index.json'), index)
     posts.each { |p| write_json(File.join(out, 'data', 'posts', "#{p['summary']['post_id']}.json"), p) }
     index
-  end
-
-  # { post_id => [records oldest first] }. Unreadable files are skipped with
-  # a warning, so one bad record doesn't stop the build.
-  def load_runs(store)
-    store.list('runs/').each_with_object({}) do |key, by_post|
-      record = read(store, key) or next
-      (by_post[record['post_id'].to_s] ||= []) << record.merge('key' => key)
-    end
-  end
-
-  def load_resolutions(store)
-    store.list('resolutions/').each_with_object({}) do |key, by_post|
-      record = read(store, key) or next
-      by_post[record['post_id'].to_s] = record
-    end
-  end
-
-  def read(store, key)
-    store.get(key)
-  rescue StandardError => e
-    warn "WARNING: skipping #{key}: #{e.class}: #{e.message}"
-    nil
   end
 
   # Detail page data for one post: its latest submitted run in full (nil if
@@ -169,7 +149,7 @@ module SiteBuilder
         'revision' => revisions.transform_values { |e| stage_entry(e) },
         'consensus' => record.dig('stages', 'consensus')&.then { |e| stage_entry(e) }
       },
-      'baseline' => baseline(question.type, revisions.values.map { |e| e['value'] }, record['mechanical_baseline']),
+      'baseline' => baseline(question, revisions, record['mechanical_baseline']),
       'community' => community(question, q),
       'submission' => record['submission'],
       'cost' => run_cost(record)
@@ -231,25 +211,12 @@ module SiteBuilder
     entries.sum { |e| e.dig('usage', 'cost') || 0 }.round(6)
   end
 
-  # The mechanical pool of the revised forecasts, recomputed from their parsed
-  # values with the extremization factor the run recorded (its text names it
-  # when it isn't 1).
-  def baseline(type, values, text)
-    values = values.compact
-    a = text.to_s[/a=([\d.]+)/, 1]&.to_f || 1.0
-    value = unless values.empty?
-              case type
-              when 'binary' then Aggregation.pool_binary(values, a: a)
-              when 'multiple_choice' then Aggregation.pool_multiple_choice(values, a: a)
-              when 'numeric', 'discrete'
-                keys = PERCENTILES.map(&:to_s)
-                keys.zip(Aggregation.pool_numeric(values.map { |v| keys.map { |k| v.fetch(k) } })).to_h
-              end
-            end
+  # The mechanical pool of the revised forecasts (Scoring.pooled_value, the
+  # same pool the retro scores), in the record's value shape.
+  def baseline(question, revisions, text)
+    value = Scoring.pooled_value(question, revisions, text)
+    warn "WARNING: failed to pool baseline for #{question.data['id']}" if value.nil? && revisions.any?
     { 'value' => value, 'text' => text }
-  rescue StandardError => e
-    warn "WARNING: failed to pool baseline: #{e.class}: #{e.message}"
-    { 'value' => nil, 'text' => text }
   end
 
   # The community aggregate at forecast time, as a normalized value, or nil

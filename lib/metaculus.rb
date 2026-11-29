@@ -125,34 +125,6 @@ class Metaculus
     exit(1)
   end
 
-  def self.list_resolved_tournament_questions(tournament_id)
-    new.list_resolved_tournament_questions(tournament_id)
-  end
-
-  def list_resolved_tournament_questions(tournament_id)
-    excon_response = with_retry do
-      connection.get(
-        path: '/api/posts/',
-        query: {
-          forecast_type: %w[binary discrete multiple_choice numeric].join(','),
-          forecaster_id: ENV.fetch('METACULUS_BOT_ID', nil),
-          include_description: true,
-          limit: 100,
-          statuses: 'resolved',
-          tournaments: [tournament_id],
-          with_cp: true
-        }
-      )
-    end
-    data = JSON.parse(excon_response.body)
-    questions = data['results'].map { |datum| Question.new(data: datum) }
-    questions.reject! { |question| question.data['status'] == 'closed' }
-    questions
-  rescue Excon::Error => e
-    puts e.response.inspect
-    exit(1)
-  end
-
   def post_comment(data)
     Formatador.display_line "\n[bold][green]# Metaculus: Submitting Comment…[/] "
     body = data.to_json

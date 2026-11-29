@@ -50,8 +50,9 @@ Forecast values are normalized per type, as in run records: a probability
 string keys (numeric, discrete). The builder also derives:
 
 - **Pooled revisions**: the mechanical baseline, recomputed from the parsed
-  revision values with `lib/aggregation.rb` and the extremization factor
-  named in the run's recorded baseline text.
+  revision values by `Scoring.pooled_value` (`lib/scoring.rb`, the same pool
+  the retro scores) with the extremization factor named in the run's
+  recorded baseline text.
 - **Community at forecast time**: from the question snapshot, as percentiles
   for numeric/discrete. Usually absent, since Metaculus hides it from the
   bot on our tournaments.
@@ -78,8 +79,11 @@ and prompt version; and a calibration plot of the consensus on resolved
 binary questions.
 
 Scores are Metaculus's own (`score_data` from the resolution records) for the
-final forecast. Per-forecaster scores, and whether the revision step and the
-LLM consensus beat plain pooling, need our own scoring (#293).
+final forecast. Per-stage scores (each forecaster, the pool, the consensus)
+and whether revision and consensus beat plain pooling come from
+`lib/scoring.rb`, which `ruby scores.rb` prints; showing them on the site is
+a follow-up. Records are loaded through `RunStoreReader`
+(`lib/run_store_reader.rb`), shared with the retro and `scores.rb`.
 
 ## Tests
 

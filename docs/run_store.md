@@ -165,5 +165,35 @@ duckdb -c "select post_id, status, resolution, score_data.spot_peer_score
 aws s3api list-object-versions --bucket <BUCKET> --prefix resolutions/1234.json
 ```
 
-or in Ruby: `RunStore.new(root: './store').list('runs/')`. To browse them, build
-the local analysis site: `ruby site.rb --sync` (see [site.md](site.md)).
+or in Ruby: `RunStoreReader.new(store: RunStore.new(root: './store'))`, which
+gives the latest submitted run per post (test questions left out) joined to
+its resolution. To browse them, build the local analysis site:
+`ruby site.rb --sync` (see [site.md](site.md)).
+
+## Scores
+
+`lib/scoring.rb` scores every pipeline stage of a resolved question as if it
+had been submitted: each forecaster's first forecast and revision, the
+mechanical pool of each, the consensus, and the community aggregate when the
+snapshot has it (it usually doesn't: Metaculus hides it from the bot). Scores
+are Metaculus spot baseline scores, so they share units with
+`score_data.spot_baseline_score`; binary and multiple choice also get a Brier
+score. On top of those it reports paired comparisons (revision vs first
+forecast, consensus vs pool), consensus calibration, where numeric outcomes
+fell in the CDF, and whether forecaster disagreement predicts a low score.
+
+```bash
+ruby scores.rb                        # report over every joined run + resolution
+ruby scores.rb --tournament minibench
+ruby scores.rb --json                 # per-question scores and summary
+ruby scores.rb --check-metaculus      # score the forecast Metaculus holds and
+                                      # compare with its spot_baseline_score
+```
+
+`tournament_retro.rb` uses the same scores. It reads the run store from
+`RUN_STORE_DIR` (default `tmp/run_store`, so sync it first): questions with a
+run record get the record's full data plus their scores, and the questions
+`Scoring.select_for_excerpts` picks (the lowest consensus scores, a forecaster
+beating the consensus by 25+ points, revisions that moved 0.15+) also get the
+full research brief and every stage's response. Questions without a record
+fall back to the Metaculus pipeline comment.
