@@ -126,6 +126,13 @@ details.stage[open] > summary { border-bottom: 1px solid var(--border); }
   max-height: 70vh; overflow-y: auto; margin: 0; padding: 8px; background: var(--bg); border-radius: 6px;
 }
 details.inner > summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
+.stage-body .label { margin: 8px 0 2px; text-transform: uppercase; letter-spacing: .04em; }
+.repairs { color: var(--warn); margin: 0 0 6px; }
+.repairs ul { margin: 2px 0 0; padding-left: 18px; }
+.chart .repair-flag { fill: var(--warn); }
+.research-ref { font-style: italic; }
+.diff .add { color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
+.diff .del { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 .articles { list-style: none; padding: 0; margin: 8px 0 0; }
 .articles li { padding: 6px 0; border-top: 1px solid var(--border); }
 .timeline-step { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 16px 0 4px; }

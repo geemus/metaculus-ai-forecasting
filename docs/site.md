@@ -45,6 +45,39 @@ directory:
 - `data/posts/{post_id}.json`: the latest **submitted** run in full, a
   summary of every run (including failures), and the resolution.
 
+### Prompts and parser repairs
+
+From run record schema 2 (see [run_store.md](run_store.md#the-request-behind-each-response-v2)),
+each stage entry in the post data carries:
+
+- `prompt`: `system_prompt_sha`, the non-system `messages` as plain text
+  (`{role, content}`), and the `request` parameters. The system prompt texts
+  are written once per post, under the latest run's `system_prompts`, keyed
+  by sha and limited to those its stages use. `prompt` is `null` for schema 1
+  records and for stages cached before prompts were recorded; the builder
+  never re-renders a prompt.
+- **Research elision**: the research brief is repeated in every forecast,
+  revision and consensus prompt. Where a message quotes the run's brief
+  verbatim (as `load_research` passes it: the research content without
+  `research_summary`), the builder replaces it with
+  `[[research brief: see the Research stage]]` and sets
+  `research_elided: true`; the page links that marker to the Research stage.
+  A message quoting an older brief is kept whole. Records are untouched.
+- `repairs`: the parser's repairs (`[]` when clean, `null` when not
+  recorded).
+
+`data/index.json` carries no prompts. Each row has `repairs`: the repair
+kinds per stage of the latest run (`{"forecast:openai": ["probability_clamped"],
+"consensus": [], ...}`, labelled as in `Scoring.repair_rows`), or `null`
+before schema 2.
+
+For prompt diffs, each run summary has `prompts` (`{stage label => key}`)
+and the post has `prompt_texts` (`{key => text}`, each stage's system
+prompt, messages and request as one text, so identical prompts share a
+key). The texts are written only when the post's runs with recorded
+prompts span at least two prompt versions; otherwise `prompt_texts` is
+empty.
+
 Forecast values are normalized per type, as in run records: a probability
 (binary), option → probability (multiple choice), or percentile → value with
 string keys (numeric, discrete). The builder also derives:
@@ -70,12 +103,20 @@ discrete, stacked bars for multiple choice); tables of each forecaster's
 move and of consensus against the baseline and community; the pipeline
 (news, research, forecasts, revisions, consensus, submitted comment) with
 each stage's model, serving host, cost, tokens and `prompt_version`,
-expandable to its full text and model reasoning; the question text; and
-the run history with links to the CI runs.
+expandable to its prompt (system prompt, messages, request parameters, or
+"prompt not recorded"), its parser repairs, the model reasoning and the
+response; the question text; and the run history with links to the CI
+runs. Stages the parser repaired get a **repairs** badge, and their rows
+on the forecast chart a ⚑ (hover for the repairs). When the runs span two
+or more prompt versions, **Compare prompts** under the run history shows a
+line diff of a chosen stage's prompt between two runs.
 
-**List** (`#/`): filter by type, tournament, prompt version and resolution;
-sortable table; totals; mean Metaculus scores and cost by type, tournament
-and prompt version; and a calibration plot of the consensus on resolved
+**List** (`#/`): filter by type, tournament, prompt version, resolution and
+parser repairs (has repairs / no repairs / not recorded); sortable table
+with a Repairs column (repaired stages in the latest run); totals; mean
+Metaculus scores and cost by type, tournament and prompt version; the
+parser repair rate per forecaster and stage (`ruby scores.rb` adds repaired
+vs clean scores); and a calibration plot of the consensus on resolved
 binary questions.
 
 Scores are Metaculus's own (`score_data` from the resolution records) for the
@@ -87,6 +128,8 @@ a follow-up. Records are loaded through `RunStoreReader`
 
 ## Tests
 
-`test/test_site_builder.rb` covers the data the builder writes. The front
+`test/test_site_builder.rb` covers the data the builder writes, including
+prompts, research elision, repairs, prompt diff texts and the schema 1
+fallback. The front
 end has no automated tests; check changes in a browser against a store that
 has all four question types.
