@@ -37,7 +37,10 @@ begin
   submitted = true
 rescue StandardError => e
   last_error = "#{e.class}: #{e.message}"
-  puts e.message
+  # The class and backtrace are what make a CI failure diagnosable: a bare
+  # message like "undefined method '-' for nil" doesn't say where it came from.
+  puts "#{e.class}: #{e.message}"
+  puts(e.backtrace&.first(10)&.map { |line| "  #{line}" })
   puts "! Retries remaining: #{retries_remaining - 1}"
   cache_delete(post_id, 'forecasts/consensus.json')
   retry if (retries_remaining -= 1).positive?

@@ -274,10 +274,16 @@ class Metaculus
     end
 
     def continuous_cdf(percentiles)
-      x_values = cdf_xaxis
+      # Everything is coerced to Float: the lookups below go through a Hash
+      # keyed by x value, and Ruby hashes match with eql?, so an Integer bound
+      # (Metaculus can send e.g. nominal_min: 100) would never find the grid's
+      # 100.0 even though include? (==) says it is there, leaving a nil y.
+      x_values = cdf_xaxis.map(&:to_f)
       y_values = []
+      lower_bound = self.lower_bound.to_f
+      upper_bound = self.upper_bound.to_f
 
-      data = percentiles.dup
+      data = percentiles.transform_values(&:to_f)
 
       # adjust any values exactly at bounds
       range_size = (upper_bound - lower_bound).abs

@@ -166,4 +166,24 @@ class TestContinuousCdf < Minitest::Test
       end
     end
   end
+
+  # ─── Integer bounds ─────────────────────────────────────────────────────────
+
+  # Metaculus can send nominal bounds as Integers (46835/46837/46839 had
+  # nominal_min: 100, nominal_max: 400) while continuous_range is Floats. The
+  # pinned open-bound tail then sat at an Integer key the Float grid never
+  # matched, leaving a nil y and NoMethodError (undefined method '-' for nil).
+  def test_integer_nominal_bounds_produce_valid_cdf
+    [[false, false], [true, false], [false, true], [true, true]].each do |open_lower, open_upper|
+      q = build_question(range_min: 100, range_max: 400, open_lower: open_lower, open_upper: open_upper)
+      q.data['question']['scaling'].merge!('nominal_min' => 100, 'nominal_max' => 400)
+      percentiles = { 5 => 176.6, 10 => 182.6, 20 => 189.4, 25 => 192.3, 30 => 194.7, 40 => 199,
+                      50 => 202.6, 60 => 206.2, 70 => 210.8, 75 => 213.8, 80 => 216.8, 90 => 226.1, 95 => 235 }
+      cdf = q.send(:continuous_cdf, percentiles)
+
+      assert_equal 201, cdf.size
+      assert cdf.all?(Float), "open_lower=#{open_lower} open_upper=#{open_upper}: non-Float in CDF"
+      assert cdf.each_cons(2).all? { |a, b| b > a }, "open_lower=#{open_lower} open_upper=#{open_upper}: not increasing"
+    end
+  end
 end
