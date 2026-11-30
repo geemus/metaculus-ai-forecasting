@@ -21,7 +21,7 @@ resolutions/{post_id}.json
   apart from run records rather than edited into them.
 - Readers branch on `schema_version`; old run records are never rewritten.
 
-## Record contents (schema_version 1)
+## Record contents (schema_version 2)
 
 | Field | Contents |
 |---|---|
@@ -32,8 +32,9 @@ resolutions/{post_id}.json
 | `question` | Full Metaculus post at forecast time, including the community aggregate |
 | `news` | `summary` (news_summary.md) and `items` (news.json) |
 | `research` | Raw research response |
-| `stages.forecast`, `stages.revision` | Raw response per forecaster, plus parsed `value` |
-| `stages.consensus` | Raw consensus response, plus parsed `value` |
+| `stages.forecast`, `stages.revision` | Raw response per forecaster, plus parsed `value` and `repairs` |
+| `stages.consensus` | Raw consensus response, plus parsed `value` and `repairs` |
+| `system_prompts` | `{sha => text}`: every system prompt a recorded response names by `system_prompt_sha` (new in v2) |
 | `mechanical_baseline` | Pooled baseline text shown to consensus |
 | `submission` | Payload posted to Metaculus and the comment text |
 
@@ -41,6 +42,46 @@ Raw responses keep `model`, the serving host (`provider`), `usage` (tokens and
 cost) and `prompt_version`. `value` is a probability (binary), percentile →
 value map with string keys (numeric/discrete), or option → probability map
 (multiple choice); `null` if it couldn't be parsed.
+
+### The request behind each response (v2)
+
+Each stage stamps the request it sent onto its response when it generates, so
+the request is cached with the output and reused with it: a stage reused from
+an earlier run carries the prompt that actually produced it, never a
+re-rendering under newer code. Every raw response (research, forecasts,
+revisions, consensus) then has:
+
+| Field | Contents |
+|---|---|
+| `system_prompt_sha` | SHA-256 (hex) of the system prompt, or of the Agent API `instructions` for research. The text is in the record's `system_prompts` under this key. |
+| `messages` | The non-system messages exactly as sent. Forecasts and consensus: one user message. Revisions: the forecast prompt, the forecaster's own first answer (assistant), then the Delphi prompt. Research: the Agent API `input` items. |
+| `request` | Request parameters: `model` as requested (it may be a `~*-latest` alias; the response's `model` is what served it), `temperature`, `reasoning`, `routing` (OpenRouter provider routing, when set); for research `api: "perplexity_agent"`, `max_steps`, `max_output_tokens`, `tools` and the like. |
+
+The cached response also holds the system prompt text itself; `RunRecord`
+moves it into `system_prompts` after checking it hashes to
+`system_prompt_sha`, so each text appears once per record. Responses cached
+before this change have none of these fields: treat that as "not recorded".
+
+### Parser repairs (v2)
+
+`repairs` lists what the parser had to fix to get `value` out of the raw
+content, as `[{"kind": ..., "detail": ...}]`; `[]` when the output parsed
+cleanly. It is computed from the raw content when the record is built, so it
+is filled in for reused stages too.
+
+| `kind` | When | `detail` |
+|---|---|---|
+| `probability_clamped` | Binary probability outside [0.001, 0.999] | `{from, to}` |
+| `percent_inferred` | A bare number above 1 read as a percentage | `{text}`, plus `option` for multiple choice |
+| `missing_percentiles` | Expected percentiles absent | the missing percentiles |
+| `monotonic_enforced` | Percentile values decreased; each was raised to at least the previous | the values as written |
+| `probabilities_sum` | Multiple-choice values sum outside 99–101% (recorded only; pooling renormalizes) | `{sum}` |
+
+A `value` of `null` means parsing failed outright; `repairs` then holds
+whatever was recorded before the failure.
+
+Readers handle both versions: v1 records lack `system_prompts`,
+`system_prompt_sha`, `messages`, `request` and `repairs`.
 
 A run that ends without a submission writes a failure record instead:
 `schema_version`, `status: "failed"`, `post_id`, `test_question`,
@@ -181,6 +222,9 @@ are Metaculus spot baseline scores, so they share units with
 score. On top of those it reports paired comparisons (revision vs first
 forecast, consensus vs pool), consensus calibration, where numeric outcomes
 fell in the CDF, and whether forecaster disagreement predicts a low score.
+`scores.rb` also reports the parser repair rate per stage and forecaster over
+every submitted run that recorded `repairs` (resolved or not), and the mean
+score of repaired vs clean stage outputs on resolved questions.
 
 ```bash
 ruby scores.rb                        # report over every joined run + resolution

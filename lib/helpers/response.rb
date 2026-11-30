@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require 'digest'
+require 'json'
+
 require_relative '../aggregation'
 require_relative '../prompt_version'
 
@@ -27,7 +30,10 @@ module ResponseHelpers
       end
 
       missing = EXPECTED_PERCENTILE_KEYS - percentiles.keys
-      warn "WARNING: missing percentiles #{missing}" unless missing.empty?
+      unless missing.empty?
+        warn "WARNING: missing percentiles #{missing}"
+        add_repair('missing_percentiles', missing)
+      end
 
       sorted_pairs = percentiles.sort_by { |k, _| k }
       sorted_values = sorted_pairs.map { |_, v| v }
@@ -38,6 +44,7 @@ module ResponseHelpers
           acc << (acc.empty? ? v : [v, acc.last].max)
         end
         if enforced != sorted_values
+          add_repair('monotonic_enforced', sorted_pairs.to_h { |k, v| [k.to_s, v] })
           percentiles = sorted_pairs.map { |k, _| k }.zip(enforced).to_h
           warn "WARNING: enforced monotonic percentiles: #{percentiles.inspect}"
         end
@@ -55,17 +62,25 @@ module ResponseHelpers
         next if line.empty?
 
         key, value = line.rpartition(': ').values_at(0, 2)
-        probabilities[key.strip] = parse_probability(value)
+        probabilities[key.strip] = parse_probability(value, label: key.strip)
       end
+      check_probabilities_sum(probabilities)
       probabilities
     end
   end
+
+  # Multiple-choice sums outside this range are recorded as a repair (pooling
+  # renormalizes later; the parsed values are left as written).
+  PROBABILITIES_SUM_RANGE = (0.99..1.01)
 
   def probability
     @probability ||= begin
       probability = parse_probability(extracted_content('probability'))
       clamped = probability.clamp(Aggregation::EPSILON, 1.0 - Aggregation::EPSILON)
-      warn "WARNING: probability #{probability} clamped to #{clamped}" if clamped != probability
+      if clamped != probability
+        warn "WARNING: probability #{probability} clamped to #{clamped}"
+        add_repair('probability_clamped', { 'from' => probability, 'to' => clamped })
+      end
       clamped
     end
   end
@@ -73,10 +88,22 @@ module ResponseHelpers
   # Parse a probability string that may be written as "45%", "45", or "0.45".
   # A bare number greater than 1 is treated as a percentage so the model
   # forgetting the % sign doesn't get clamped to 99.9%.
-  def parse_probability(text)
+  def parse_probability(text, label: nil)
     value = text.to_f
-    value /= 100.0 if text.include?('%') || value > 1.0
+    if text.include?('%')
+      value /= 100.0
+    elsif value > 1.0
+      add_repair('percent_inferred', { 'option' => label, 'text' => text.strip }.compact)
+      value /= 100.0
+    end
     value
+  end
+
+  # What the parser had to fix to get a usable value: [{kind, detail}, ...],
+  # filled in as probability / percentiles / probabilities run (each once,
+  # since they memoize). Empty when the output parsed cleanly.
+  def repairs
+    @repairs ||= []
   end
 
   def calibration_disclaimer
@@ -100,7 +127,43 @@ module ResponseHelpers
     self
   end
 
+  # Record the request that produced this freshly generated response, before
+  # it is cached: the system prompt (text and SHA-256), the other messages
+  # exactly as sent, and the request parameters. Cached with the output, it
+  # can never go stale relative to it.
+  def record_request!(system:, messages:, params: {})
+    data.merge!(ResponseHelpers.request_fields(system: system, messages: messages, params: params))
+    self
+  end
+
+  # The fields record_request! stores, as a plain hash (tools_research.rb
+  # builds its response JSON without a Response object).
+  def self.request_fields(system:, messages:, params: {})
+    {
+      'system_prompt' => system,
+      'system_prompt_sha' => system && Digest::SHA256.hexdigest(system),
+      'messages' => JSON.parse(messages.to_json),
+      'request' => JSON.parse(params.compact.to_json)
+    }
+  end
+
   def to_json(*)
     data.to_json(*)
+  end
+
+  private
+
+  def add_repair(kind, detail)
+    repairs << { 'kind' => kind, 'detail' => detail }
+  end
+
+  def check_probabilities_sum(probabilities)
+    return if probabilities.empty?
+
+    sum = probabilities.values.sum
+    return if PROBABILITIES_SUM_RANGE.cover?(sum)
+
+    warn "WARNING: probabilities sum to #{(sum * 100).round(2)}%"
+    add_repair('probabilities_sum', { 'sum' => sum.round(6) })
   end
 end

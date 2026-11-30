@@ -48,9 +48,17 @@ end
 scores = reader.joined(tournament: tournament).filter_map { |run, res| Scoring.question_scores(run, res) }
 summary = Scoring.summary(scores)
 
+# Repair rates count every submitted run, resolved or not; with --tournament,
+# runs whose question snapshot lists that tournament.
+runs = reader.latest_runs.values.select do |run|
+  tournament.nil? || Array(run.dig('question', 'projects', 'tournament')).any? { |t| t['slug'] == tournament }
+end
+repairs = Scoring.repair_summary(runs, scores)
+
 if args.include?('--json')
-  puts JSON.pretty_generate('summary' => summary, 'questions' => scores)
+  puts JSON.pretty_generate('summary' => summary, 'repairs' => repairs, 'questions' => scores)
 else
   puts "Run records: #{reader.latest_runs.length} posts; resolution records: #{reader.resolutions.length}."
   puts Scoring.report(summary)
+  puts '', Scoring.repair_report(repairs)
 end

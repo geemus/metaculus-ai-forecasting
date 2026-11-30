@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'securerandom'
 require 'time'
 
@@ -13,14 +14,19 @@ require_relative 'run_store'
 # edited; resolutions and scores are recorded separately once known.
 #
 # Raw responses are kept whole (content, model, serving host, usage, cost,
-# prompt_version) so later analysis can recompute anything. Each also carries
-# a `value` parsed with the pipeline's own parser so readers in other
+# prompt_version, and the request that produced them) so later analysis can
+# recompute anything. Each also carries a `value` parsed with the pipeline's
+# own parser, plus the `repairs` that parser had to make, so readers in other
 # languages need not reimplement it.
+#
+# System prompt texts are pulled out of the responses into one top-level
+# `system_prompts` map ({sha => text}); each response keeps its
+# `system_prompt_sha`.
 #
 # Bump SCHEMA_VERSION on any change a reader would need to handle; readers
 # branch on it rather than old records being rewritten.
 module RunRecord
-  SCHEMA_VERSION = 1
+  SCHEMA_VERSION = 2
 
   module_function
 
@@ -28,6 +34,7 @@ module RunRecord
             mechanical_baseline: nil, recorded_at: Time.now)
     research = cached_json(post_id, 'research.json')
     stage_versions = prompt_versions(research, forecasts, revisions, consensus)
+    system_prompts = {}
     header(post_id, recorded_at, status: 'submitted').merge(
       'question_id' => question.id,
       'title' => question.title,
@@ -36,12 +43,13 @@ module RunRecord
       'prompt_versions' => stage_versions,
       'question' => question.data,
       'news' => news(post_id),
-      'research' => research,
+      'research' => research && extract_system_prompt(research, system_prompts),
       'stages' => {
-        'forecast' => stage(question, forecasts),
-        'revision' => stage(question, revisions),
-        'consensus' => response_entry(question, consensus)
+        'forecast' => stage(question, forecasts, system_prompts),
+        'revision' => stage(question, revisions, system_prompts),
+        'consensus' => response_entry(question, consensus, system_prompts)
       },
+      'system_prompts' => system_prompts,
       'mechanical_baseline' => mechanical_baseline,
       'submission' => {
         'forecast' => cached_json(post_id, 'consensus/forecast.json'),
@@ -127,12 +135,26 @@ module RunRecord
     }.compact
   end
 
-  def stage(question, responses)
-    responses.to_h { |response| [response.provider.to_s, response_entry(question, response)] }
+  def stage(question, responses, system_prompts = {})
+    responses.to_h { |response| [response.provider.to_s, response_entry(question, response, system_prompts)] }
   end
 
-  def response_entry(question, response)
-    response.data.merge('value' => parsed_value(question, response))
+  def response_entry(question, response, system_prompts = {})
+    # Parse a fresh copy, so its repairs are only those of this type's parser.
+    fresh = Response.new(response.provider, json: response.data.to_json)
+    value = parsed_value(question, fresh)
+    extract_system_prompt(response.data, system_prompts).merge('value' => value, 'repairs' => fresh.repairs)
+  end
+
+  # The response data without its system prompt text, which moves to
+  # system_prompts under its SHA-256. The recorded sha is checked against the
+  # text, so the map only ever holds the text that sha names. Responses
+  # cached before requests were recorded have neither field.
+  def extract_system_prompt(data, system_prompts)
+    text = data['system_prompt']
+    sha = data['system_prompt_sha']
+    system_prompts[sha] = text if text && sha && Digest::SHA256.hexdigest(text) == sha
+    data.except('system_prompt')
   end
 
   # The forecast value in the type's output format, or nil if it can't be

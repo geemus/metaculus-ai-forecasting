@@ -197,4 +197,90 @@ class ResponseHelpersTest < Minitest::Test
     refute_includes result, 'some reasoning'
     assert_includes result, 'final answer'
   end
+
+  # ---------------------------------------------------------------------------
+  # repairs
+  # ---------------------------------------------------------------------------
+
+  def repair_kinds(response)
+    response.repairs.map { |r| r['kind'] }
+  end
+
+  def test_clean_output_has_no_repairs
+    r = make_response(SAMPLE_PERCENTILE_CONTENT)
+    r.percentiles
+    assert_empty r.repairs
+    r = make_response('<probability>40%</probability>')
+    r.probability
+    assert_empty r.repairs
+  end
+
+  def test_repair_probability_clamped
+    r = make_response('<probability>100%</probability>')
+    capture_io { r.probability }
+    assert_equal [{ 'kind' => 'probability_clamped', 'detail' => { 'from' => 1.0, 'to' => 1.0 - Aggregation::EPSILON } }],
+                 r.repairs
+  end
+
+  def test_repair_percent_inferred
+    r = make_response('<probability>45</probability>')
+    r.probability
+    assert_equal [{ 'kind' => 'percent_inferred', 'detail' => { 'text' => '45' } }], r.repairs
+  end
+
+  def test_repair_percent_inferred_names_the_option
+    r = make_response("<probabilities>\nYes: 70\nNo: 30%\n</probabilities>")
+    r.probabilities
+    assert_equal [{ 'kind' => 'percent_inferred', 'detail' => { 'option' => 'Yes', 'text' => '70' } }], r.repairs
+  end
+
+  def test_repair_missing_percentiles
+    r = make_response("<percentiles>\nPercentile 50: 55\n</percentiles>")
+    capture_io { r.percentiles }
+    assert_equal ['missing_percentiles'], repair_kinds(r)
+    assert_includes r.repairs.first['detail'], 5
+  end
+
+  def test_repair_monotonic_enforced_keeps_the_original_values
+    content = SAMPLE_PERCENTILE_CONTENT.sub('Percentile 60: 62', 'Percentile 60: 50')
+    r = make_response(content)
+    capture_io { r.percentiles }
+    assert_equal ['monotonic_enforced'], repair_kinds(r)
+    assert_in_delta 50.0, r.repairs.first['detail']['60']
+    assert_in_delta 55.0, r.percentiles[60]
+  end
+
+  def test_repair_probabilities_sum_records_without_changing_values
+    r = make_response("<probabilities>\nA: 60%\nB: 60%\n</probabilities>")
+    capture_io { r.probabilities }
+    assert_equal [{ 'kind' => 'probabilities_sum', 'detail' => { 'sum' => 1.2 } }], r.repairs
+    assert_in_delta 0.6, r.probabilities['A']
+  end
+
+  def test_probabilities_sum_within_tolerance_is_clean
+    r = make_response("<probabilities>\nA: 33.3%\nB: 33.3%\nC: 33.3%\n</probabilities>")
+    r.probabilities
+    assert_empty r.repairs
+  end
+
+  def test_repairs_are_not_duplicated_by_memoized_parsers
+    r = make_response('<probability>45</probability>')
+    2.times { r.probability }
+    assert_equal 1, r.repairs.length
+  end
+
+  # ---------------------------------------------------------------------------
+  # record_request!
+  # ---------------------------------------------------------------------------
+
+  def test_record_request_stores_system_prompt_messages_and_params
+    r = make_response('ok')
+    r.record_request!(system: 'be good', messages: [{ role: 'user', content: 'hi' }],
+                      params: { model: 'm', temperature: 0.5, routing: nil })
+    assert_equal 'be good', r.data['system_prompt']
+    assert_equal Digest::SHA256.hexdigest('be good'), r.data['system_prompt_sha']
+    assert_equal [{ 'role' => 'user', 'content' => 'hi' }], r.data['messages']
+    assert_equal({ 'model' => 'm', 'temperature' => 0.5 }, r.data['request'])
+    assert_equal 'be good', JSON.parse(r.to_json)['system_prompt'], 'travels with the cached JSON'
+  end
 end

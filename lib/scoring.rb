@@ -326,6 +326,82 @@ module Scoring
     reasons.first(limit).to_h
   end
 
+  # ─── Parser repairs ─────────────────────────────────────────────────────────
+
+  # How often the parser had to repair a stage's output (run record schema 2+
+  # records `repairs` on each stage entry; older records count as not
+  # recorded), and, on resolved questions, the scores of repaired vs clean
+  # outputs. runs: submitted run records; scores: question_scores results.
+  def repair_summary(runs, scores = [])
+    rows = runs.flat_map { |run| repair_rows(run) }
+    scores_by_post = scores.compact.to_h { |s| [s['post_id'], s] }
+    scored = rows.filter_map do |post_id, label, repairs|
+      score = scores_by_post[post_id]&.then { |s| stage_score(s, label) }
+      [label, repairs.any?, score] if score
+    end
+    {
+      'runs' => runs.length,
+      'runs_recorded' => runs.count { |run| repair_rows(run).any? },
+      'by_label' => rows.group_by { |_, label, _| label }.transform_values { |group| repair_rate(group.map(&:last)) },
+      'by_stage' => rows.group_by { |_, label, _| label.split(':').first }.transform_values { |group| repair_rate(group.map(&:last)) },
+      'scores' => %w[repaired clean].to_h do |kind|
+        values = scored.select { |_, repaired, _| repaired == (kind == 'repaired') }.map(&:last)
+        [kind, { 'n' => values.length, 'mean' => mean(values) }]
+      end
+    }
+  end
+
+  # [[post_id, label, repairs], ...] for each stage entry that recorded repairs.
+  def repair_rows(run)
+    stages = run['stages'] || {}
+    entries = %w[forecast revision].flat_map do |stage|
+      (stages[stage] || {}).map { |provider, entry| ["#{stage}:#{provider}", entry] }
+    end
+    entries << ['consensus', stages['consensus']]
+    entries.filter_map do |label, entry|
+      [run['post_id'], label, entry['repairs']] if entry.is_a?(Hash) && entry['repairs'].is_a?(Array)
+    end
+  end
+
+  def repair_rate(repair_lists)
+    repaired = repair_lists.count(&:any?)
+    {
+      'n' => repair_lists.length,
+      'repaired' => repaired,
+      'rate' => repair_lists.empty? ? nil : repaired.to_f / repair_lists.length,
+      'kinds' => repair_lists.flatten.map { |r| r['kind'] }.tally
+    }
+  end
+
+  def stage_score(score, label)
+    stage, provider = label.split(':', 2)
+    entry = provider ? score.dig('stages', stage, provider) : score.dig('stages', stage)
+    entry && entry['score']
+  end
+
+  def repair_report(summary)
+    lines = ['### Parser repairs (share of stage outputs the parser had to fix)', '']
+    if summary['runs_recorded'].zero?
+      lines << "Not recorded in any of #{summary['runs']} runs (repairs are recorded from run record schema 2)."
+      return lines.join("\n")
+    end
+
+    lines << "Recorded in #{summary['runs_recorded']} of #{summary['runs']} runs." << ''
+    lines << 'stage | n | repaired | rate | kinds'
+    rows = summary['by_stage'].sort_by { |label, _| stage_order(label) } +
+           summary['by_label'].select { |label, _| label.include?(':') }.sort_by { |label, _| [stage_order(label), label] }
+    rows.each do |label, stats|
+      lines << format('%<l>s | %<n>d | %<r>d | %<p>.1f%% | %<k>s', l: label, n: stats['n'], r: stats['repaired'],
+                                                                   p: stats['rate'] * 100, k: fmt_tally(stats['kinds']))
+    end
+    scores = summary['scores']
+    if scores.values.any? { |s| s['n'].positive? }
+      cells = scores.map { |kind, s| s['mean'] ? format('%<k>s %<m>.1f (n=%<n>d)', k: kind, m: s['mean'], n: s['n']) : "#{kind} - (n=0)" }
+      lines << '' << "Mean spot baseline score of repaired vs clean stage outputs: #{cells.join(', ')}"
+    end
+    lines.join("\n")
+  end
+
   # ─── Report ─────────────────────────────────────────────────────────────────
 
   # Plain-text tables for the terminal and the retro prompt.

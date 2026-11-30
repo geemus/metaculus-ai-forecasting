@@ -125,6 +125,58 @@ class TestRunRecord < Minitest::Test
     assert_nil record.dig('submission', 'forecast')
   end
 
+  def with_request(response, system, user)
+    response.record_request!(system: system, messages: [{ role: 'user', content: user }], params: { model: 'm' })
+  end
+
+  def test_system_prompts_are_deduped_into_one_map
+    research = ResponseHelpers.request_fields(system: 'research sys', messages: [{ role: 'user', content: 'research this' }])
+    File.write(cache_path(POST_ID, 'research.json'), { 'choices' => [] }.merge(research).to_json)
+    record = RunRecord.build(post_id: POST_ID, question: binary_question,
+                             consensus: with_request(binary(:deepseek, 40), 'consensus sys', 'combine'),
+                             forecasts: [with_request(binary(:openai, 30), 'forecaster sys', 'forecast')],
+                             revisions: [with_request(binary(:openai, 35), 'forecaster sys', 'revise')])
+    shas = %w[research consensus forecaster].to_h { |name| [name, Digest::SHA256.hexdigest("#{name} sys")] }
+    assert_equal shas.values.sort, record['system_prompts'].keys.sort
+    assert_equal 'forecaster sys', record['system_prompts'][shas['forecaster']]
+    entry = record.dig('stages', 'revision', 'openai')
+    assert_equal shas['forecaster'], entry['system_prompt_sha']
+    refute entry.key?('system_prompt'), 'text lives only in system_prompts'
+    assert_equal [{ 'role' => 'user', 'content' => 'revise' }], entry['messages']
+    assert_equal shas['research'], record.dig('research', 'system_prompt_sha')
+    refute record['research'].key?('system_prompt')
+    assert_equal 'research this', record.dig('research', 'messages', 0, 'content')
+  end
+
+  def test_mismatched_system_prompt_text_is_left_out
+    forecast = binary(:openai, 30, 'system_prompt' => 'edited', 'system_prompt_sha' => Digest::SHA256.hexdigest('original'))
+    record = RunRecord.build(post_id: POST_ID, question: binary_question, consensus: binary(:deepseek, 40),
+                             forecasts: [forecast], revisions: [])
+    assert_empty record['system_prompts']
+    assert_equal Digest::SHA256.hexdigest('original'), record.dig('stages', 'forecast', 'openai', 'system_prompt_sha')
+  end
+
+  def test_responses_cached_before_recording_have_no_request
+    entry = build.dig('stages', 'forecast', 'openai')
+    refute entry.key?('messages')
+    refute entry.key?('system_prompt_sha')
+  end
+
+  def test_repairs_recorded_per_stage
+    record = RunRecord.build(post_id: POST_ID, question: binary_question,
+                             consensus: response(:deepseek, '<probability>45</probability>'),
+                             forecasts: [binary(:openai, 30)], revisions: [])
+    assert_equal [], record.dig('stages', 'forecast', 'openai', 'repairs')
+    assert_equal(['percent_inferred'], record.dig('stages', 'consensus', 'repairs').map { |r| r['kind'] })
+  end
+
+  def test_repairs_come_only_from_the_question_types_parser
+    consensus = response(:deepseek, "<probability>45</probability>\n<percentiles>\nPercentile 50: 1\n</percentiles>")
+    capture_io { consensus.percentiles }
+    record = RunRecord.build(post_id: POST_ID, question: binary_question, consensus: consensus, forecasts: [], revisions: [])
+    assert_equal(['percent_inferred'], record.dig('stages', 'consensus', 'repairs').map { |r| r['kind'] })
+  end
+
   def test_save_writes_under_post_prefix
     key = RunRecord.save(store: @store, post_id: POST_ID, question: binary_question, consensus: binary(:deepseek, 40),
                          forecasts: [], revisions: [])
