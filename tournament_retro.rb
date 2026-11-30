@@ -2,10 +2,22 @@
 # frozen_string_literal: true
 
 require_relative 'lib/script_helpers'
+require_relative 'lib/run_store_reader'
+require_relative 'lib/scoring'
+require_relative 'lib/retro_data'
+
+# Usage: ruby tournament_retro.rb <tournament_id>
+#
+# Questions forecast since run records existed are read from a local copy of
+# the run store (RUN_STORE_DIR, default tmp/run_store), which carries every
+# stage's full output; the rest fall back to the Metaculus pipeline comment.
+# Sync the store first: aws s3 sync s3://<BUCKET>/runs tmp/run_store/runs
 
 tournament_id = ARGV[0] || raise('tournament id argument is required')
 
-questions = Metaculus.list_resolved_tournament_questions(tournament_id)
+questions = Metaculus.list_closed_tournament_posts(
+  tournament_id, forecaster_id: ENV.fetch('METACULUS_BOT_ID', nil), statuses: %w[resolved], with_cp: true
+).filter_map { |post| Metaculus::Question.new(data: post) if post['question'] }
 
 # Coverage is printed outside the LLM retro so it is always visible: missed
 # questions score nothing, and skipped scheduled runs otherwise go unnoticed.
@@ -18,7 +30,20 @@ unresolved_ids = Coverage.unresolved_ids(Metaculus.list_closed_tournament_posts(
 unresolved_report = Coverage.unresolved_report(unresolved_ids, tournament_id)
 Formatador.display_line(unresolved_report) if unresolved_report
 
-puts "NOTE: doesn't paginate, so will miss questions if there are more than 100"
+# Deterministic scores for every question with a run record, scored against
+# the resolution in the live post (same shape as a resolution record).
+reader = RunStoreReader.new
+runs = questions.to_h { |q| [q.post_id, reader.latest_run(q.post_id)] }.compact
+question_scores = questions.to_h do |q|
+  run = runs[q.post_id]
+  [q.post_id, run && Scoring.question_scores(run, ResolutionRecord.build(q.data))]
+end.compact
+score_summary = Scoring.summary(question_scores.values)
+score_report = Scoring.report(score_summary)
+excerpt_reasons = Scoring.select_for_excerpts(question_scores.values)
+Formatador.display_line("\n[bold]# Run records: #{runs.length} of #{questions.length} resolved questions " \
+                        "(store: #{reader.store.root})[/]")
+puts score_report if question_scores.any?
 
 # Extract full XML elements including attributes (for self-closing-like
 # elements like <forecaster provider="..." ...>content</forecaster>)
@@ -32,7 +57,30 @@ missing_reasons = Hash.new(0)
 questions.reject! { |q| q.spot_peer_score.nil? }
 questions.sort_by!(&:spot_peer_score)
 questions.reverse!
-questions.each_with_index do |q, _i|
+excerpts = []
+questions.each do |q|
+  if (run = runs[q.post_id])
+    prompt_versions << (run['prompt_version'] || 'unknown')
+    reasons = excerpt_reasons[q.post_id]
+    excerpts << RetroData.excerpt(run, reasons) if reasons
+    data << <<~QUESTION
+      <forecast source="run_record">
+        <id>#{q.post_id}</id>
+        <title>#{q.title}</title>
+        <type>#{q.type}</type>
+        <prompt_version>#{prompt_versions.last}</prompt_version>
+        <spot_peer_score>#{q.spot_peer_score.round}</spot_peer_score>
+        <resolution>#{q.resolution}</resolution>
+        <my_prediction>#{q.my_prediction}</my_prediction>
+        <error>#{q.error_summary}</error>
+        <comment>
+      #{RetroData.record_tags(run, question_scores[q.post_id])}
+        </comment>
+      </forecast>
+    QUESTION
+    next
+  end
+
   comment_text = q.my_comment
   missing = comment_text.start_with?('Comments unavailable')
   missing_reasons[comment_text] += 1 if missing
@@ -56,7 +104,7 @@ questions.each_with_index do |q, _i|
   comment_tags << "<raw_comment>#{comment_text}</raw_comment>" if comment_tags.empty? && !comment_text.empty?
 
   data << <<~QUESTION
-    <forecast>
+    <forecast source="comment">
       <id>#{q.post_id}</id>
       <title>#{q.title}</title>
       <type>#{q.type}</type>
@@ -74,9 +122,10 @@ end
 
 Formatador.display "\n[bold][green]# Retro: Reviewing Scores(#{tournament_id})…[/] "
 
+# Questions with run records don't need comments, so only the rest count.
 missing_comments = missing_reasons.values.sum
 if missing_comments.positive?
-  warn "WARNING: comment data missing for #{missing_comments}/#{data.length} questions"
+  warn "WARNING: comment data missing for #{missing_comments}/#{data.length} questions (no run record either)"
   missing_reasons.each { |reason, n| warn "  #{n} × #{reason}" }
 end
 # Without comments the retro cannot attribute errors to stages or prompt
@@ -104,6 +153,32 @@ comment_coverage = if data.empty? || missing_comments * 2 <= data.length
                      COVERAGE
                    end
 
+computed_scores = if question_scores.empty?
+                    ''
+                  else
+                    <<~SCORES
+                      ## Computed Scores
+
+                      These numbers are computed deterministically in Ruby (lib/scoring.rb) for the #{question_scores.length} questions with run records. Use them as the facts of the analysis rather than estimating patterns yourself, and cite them.
+
+                      Each stage's forecast is scored as if it had been submitted, with Metaculus's spot baseline score: 0 is a uniform forecast and higher is better (binary and multiple choice: 100 · ln(N · p) / ln(N), with p the probability on the outcome; numeric and discrete: 100 · ln(pmf / baseline) / 2). `forecast:<provider>` is each forecaster's first forecast, `revision:<provider>` its Delphi revision, `pool_original` and `pool` the mechanical pool of the first forecasts and the revisions (the pool is the baseline shown to consensus), `consensus` what was submitted, and `community` the community aggregate at forecast time when Metaculus showed it to the bot.
+
+                      #{score_report}
+                    SCORES
+                  end
+
+full_reasoning = if excerpts.empty?
+                   ''
+                 else
+                   <<~EXCERPTS
+                     ## Full Reasoning for Selected Questions
+
+                     For these questions, chosen by rule (the #{Scoring::WORST_MISSES} lowest consensus scores, a forecaster beating the consensus by #{Scoring::OVERRIDE_MARGIN.round} points or more, and revisions that moved a forecast by #{Scoring::LARGE_MOVE} or more), here is the full research brief and every stage's response, each capped in length. Use them to find the cause of an error, not only its pattern.
+
+                     #{excerpts.join("\n\n")}
+                   EXCERPTS
+                 end
+
 provider = :anthropic
 llm = Provider.new(provider, model: 'anthropic/claude-opus-5.5', system: '')
 
@@ -111,6 +186,8 @@ retro_prompt = <<~RETRO_PROMPT
   These forecasts were generated by an automated multi-stage forecasting pipeline: News → Research → #{forecaster_count} independent Forecasters → Delphi Revise (each sees peers' estimates) → Consensus.
 
   ## Comment Data Structure
+
+  Each `<forecast>` has a `source`: `run_record` (built from the pipeline's own stored output: complete, never truncated, with computed scores) or `comment` (parsed from the Metaculus pipeline comment, capped at 10,000 characters and sometimes missing). Both use the structure below. Run-record forecasts add `score` and `pre_revision_score` attributes to each `<forecaster>`, and a `<stage_scores>` element (consensus, pool, pool_original and, when available, community), all Metaculus spot baseline scores as described under Computed Scores.
 
   Pipeline-generated questions include structured XML in their comments:
   - `<research_summary>` — The research phase's executive summary, including the researcher's overall outcome range. Forecasters never see it (their brief gives evidence and drivers only), so its distance from the final forecast measures how far they moved from the researcher's view.
@@ -135,6 +212,7 @@ retro_prompt = <<~RETRO_PROMPT
   - `<error>` — computed from the outcome. Binary: which side of 50% the forecast fell relative to the resolution, the gap in points, and Brier score. Numeric/discrete: P10/P50/P90, the P50 error, and the forecast percentile at which the resolution landed — peer score depends on the density there, so a small P50 error can still score badly when the distribution is narrow. Multiple choice: probability and rank of the correct option, and Brier score.
 
   #{comment_coverage}
+  #{computed_scores}
   #{PromptVersion.retro_section(prompt_versions)}
   ## Pipeline Prompts (verbatim)
 
@@ -146,6 +224,7 @@ retro_prompt = <<~RETRO_PROMPT
   <forecasts>
   #{data.join.strip}
   </forecasts>
+  #{full_reasoning}
 
   ## Analysis
 
