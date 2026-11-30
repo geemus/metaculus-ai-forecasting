@@ -252,3 +252,46 @@ class TestScoringExcerptSelection < Minitest::Test
     assert_equal 3, picked[1].length
   end
 end
+
+class TestScoringRepairs < Minitest::Test
+  include ScoringFixtures
+
+  def with_repairs(entry, repairs) = entry.merge('repairs' => repairs)
+
+  def runs
+    clamp = [{ 'kind' => 'probability_clamped', 'detail' => { 'from' => 1.0, 'to' => 0.999 } }]
+    v2 = binary_run(1)
+    v2['stages'] = {
+      'forecast' => { 'openai' => with_repairs(binary_entry(30), clamp), 'gemini' => with_repairs(binary_entry(60), []) },
+      'revision' => { 'openai' => with_repairs(binary_entry(35), []), 'gemini' => with_repairs(binary_entry(55), []) },
+      'consensus' => with_repairs(binary_entry(40), [])
+    }
+    [v2, binary_run(5)] # binary_run(5) is a v1 record: repairs not recorded
+  end
+
+  def test_rates_count_only_recorded_entries
+    summary = Scoring.repair_summary(runs)
+    assert_equal 2, summary['runs']
+    assert_equal 1, summary['runs_recorded']
+    assert_equal({ 'n' => 1, 'repaired' => 1, 'rate' => 1.0, 'kinds' => { 'probability_clamped' => 1 } },
+                 summary['by_label']['forecast:openai'])
+    assert_in_delta 0.5, summary['by_stage']['forecast']['rate']
+    assert_in_delta 0.0, summary['by_stage']['consensus']['rate']
+  end
+
+  def test_scores_repaired_vs_clean
+    scores = [Scoring.question_scores(runs.first, resolution(1, 'binary', 'yes'))]
+    summary = Scoring.repair_summary(runs, scores)
+    assert_equal 1, summary['scores']['repaired']['n']
+    assert_equal 4, summary['scores']['clean']['n']
+    assert_in_delta scores.first.dig('stages', 'forecast', 'openai', 'score'), summary['scores']['repaired']['mean']
+    report = Scoring.repair_report(summary)
+    assert_match(/Recorded in 1 of 2 runs/, report)
+    assert_match(/forecast:openai \| 1 \| 1 \| 100.0% \| 1 probability_clamped/, report)
+    assert_match(/repaired vs clean/, report)
+  end
+
+  def test_report_without_recorded_repairs
+    assert_match(/Not recorded in any of 1 runs/, Scoring.repair_report(Scoring.repair_summary([binary_run])))
+  end
+end

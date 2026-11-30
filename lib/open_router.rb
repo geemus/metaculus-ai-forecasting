@@ -31,7 +31,7 @@ class OpenRouter
       json: excon_response.body
     )
     response.display_meta
-    response
+    response.record_request!(system: system, messages: messages, params: request_params)
   rescue JSON::ParserError
     retries = (retries || 0) + 1
     retry if retries <= 3
@@ -43,6 +43,12 @@ class OpenRouter
   end
 
   private
+
+  # Request parameters kept with the response (the model as requested, which
+  # may be a ~*-latest alias; the response's own `model` is what served it).
+  def request_params
+    { model: model, temperature: temperature, reasoning: reasoning, routing: routing }
+  end
 
   def request_body(messages)
     body = {

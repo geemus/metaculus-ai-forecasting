@@ -56,19 +56,23 @@ cache(post_id, 'research.json') do
       { type: 'fetch_url', max_urls: max_urls }
     ]
 
+    agent_params = {
+      model: 'anthropic/claude-opus-5-5',
+      max_output_tokens: 64_000,
+      max_steps: 15,
+      prompt_cache_key: 'high',
+      reasoning: { effort: 'high' },
+      tool_choice: 'auto',
+      tools: agent_tools
+    }
+    agent_input = [{ type: 'message', role: 'user', content: @research_prompt }]
+
     submission = JSON.parse(
-      agent.post(path: '/v1/agent', body: {
-        model: 'anthropic/claude-opus-5-5',
-        max_output_tokens: 64_000,
-        max_steps: 15,
-        prompt_cache_key: 'high',
-        reasoning: { effort: 'high' },
-        tool_choice: 'auto',
-        input: [{ type: 'message', role: 'user', content: @research_prompt }],
+      agent.post(path: '/v1/agent', body: agent_params.merge(
+        input: agent_input,
         instructions: RESEARCHER_SYSTEM_PROMPT,
-        tools: agent_tools,
         background: true
-      }.to_json).body
+      ).to_json).body
     )
 
     run_id = submission['id'] ||
@@ -152,7 +156,12 @@ cache(post_id, 'research.json') do
         'total_tokens' => response.dig('usage', 'total_tokens') || 0
       },
       'model' => response['model'] || 'anthropic/claude-opus-5-5'
-    }.merge(PromptVersion.stamp)
+    }
+    openai_compatible.merge!(PromptVersion.stamp)
+    openai_compatible.merge!(ResponseHelpers.request_fields(
+                               system: RESEARCHER_SYSTEM_PROMPT, messages: agent_input,
+                               params: agent_params.merge(api: 'perplexity_agent')
+                             ))
 
     JSON.pretty_generate(openai_compatible)
   rescue JSON::ParserError
