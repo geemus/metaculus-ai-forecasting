@@ -111,7 +111,17 @@ function setTheme() {
 
 // ---------- index view ----------
 
-const filters = { q: '', type: '', tournament: '', prompt_version: '', resolution: '', sort: 'latest_recorded_at', dir: -1 };
+const filters = { q: '', type: '', tournament: '', prompt_version: '', resolution: '', repairs: '', sort: 'latest_recorded_at', dir: -1 };
+
+// Stages of a post's latest run that recorded repairs, and how many had any.
+// null when the run predates repair recording (run record schema 1).
+function repairCounts(p) {
+  if (!p.repairs) return null;
+  const lists = Object.values(p.repairs);
+  return { n: lists.length, repaired: lists.filter((l) => l.length).length };
+}
+
+const REPAIR_FILTERS = { 'has repairs': (c) => c && c.repaired > 0, 'no repairs': (c) => c && c.repaired === 0, 'not recorded': (c) => !c };
 
 async function loadIndex() {
   if (!indexData) indexData = await fetchJSON('data/index.json');
@@ -129,7 +139,8 @@ function filtered(posts) {
     (!filters.type || p.type === filters.type) &&
     (!filters.tournament || (p.tournaments || []).includes(filters.tournament)) &&
     (!filters.prompt_version || p.prompt_version === filters.prompt_version) &&
-    (!filters.resolution || (filters.resolution === 'unresolved' ? !p.resolution_status : p.resolution_status === filters.resolution)));
+    (!filters.resolution || (filters.resolution === 'unresolved' ? !p.resolution_status : p.resolution_status === filters.resolution)) &&
+    (!filters.repairs || REPAIR_FILTERS[filters.repairs](repairCounts(p))));
 }
 
 function select(name, label, values) {
@@ -150,7 +161,8 @@ async function renderIndex() {
       select('type', 'types', uniq((p) => [p.type])),
       select('tournament', 'tournaments', uniq((p) => p.tournaments || [])),
       select('prompt_version', 'prompt versions', uniq((p) => [p.prompt_version])),
-      select('resolution', 'resolutions', ['resolved', 'unresolved', 'annulled', 'ambiguous'])),
+      select('resolution', 'resolutions', ['resolved', 'unresolved', 'annulled', 'ambiguous']),
+      select('repairs', 'parser repairs', Object.keys(REPAIR_FILTERS))),
     h('div', { id: 'index-body' }));
   renderIndexBody();
 }
@@ -191,6 +203,7 @@ function renderIndexBody() {
       h('div', {}, groupTable('By question type', posts, (p) => [p.type])),
       h('div', {}, groupTable('By tournament', posts, (p) => (p.tournaments && p.tournaments.length ? p.tournaments : ['(unknown)'])))),
     groupTable('By prompt version', posts, (p) => [p.prompt_version || '(none)']),
+    repairTable(posts),
     h('h2', {}, 'Calibration (binary, resolved)'),
     calibration(posts.filter((p) => p.type === 'binary' && p.resolution_status === 'resolved' && isNum(p.consensus) && p.outcome != null)));
 }
@@ -210,6 +223,7 @@ const COLUMNS = [
   { key: 'spot_baseline_score', label: 'Baseline', num: true },
   { key: 'cost', label: 'Cost', num: true },
   { key: 'runs', label: 'Runs', num: true },
+  { key: 'repairs', label: 'Repairs', num: true, sortValue: (p) => { const c = repairCounts(p); return c && c.repaired; } },
   { key: 'prompt_version', label: 'Prompt' },
   { key: 'latest_recorded_at', label: 'Latest run' }
 ];
@@ -247,9 +261,61 @@ function postTable(posts) {
     h('td', { class: 'num' }, score(p.spot_baseline_score)),
     h('td', { class: 'num' }, money(p.cost)),
     h('td', { class: 'num' }, p.runs, p.failed_runs ? h('span', { class: 'bad small' }, ` (${p.failed_runs}✗)`) : null),
+    h('td', { class: 'num' }, repairCell(p)),
     h('td', { class: 'mono small' }, (p.prompt_version || '–').slice(0, 8)),
     h('td', { class: 'small' }, date(p.latest_recorded_at))));
   return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, head), h('tbody', {}, rows)));
+}
+
+function repairCell(p) {
+  const c = repairCounts(p);
+  if (!c) return h('span', { class: 'muted', title: 'not recorded (run record schema 1)' }, '–');
+  if (!c.repaired) return h('span', { class: 'muted' }, '0');
+  const kinds = Object.entries(p.repairs).filter(([, l]) => l.length).map(([label, l]) => `${label}: ${l.join(', ')}`);
+  return h('span', { class: 'warn', title: kinds.join('\n') }, c.repaired);
+}
+
+// Share of stage outputs the parser had to repair, per forecaster and stage,
+// over the latest run of each post that recorded repairs. Feeds the
+// decision on stricter output formats (#120); scores.rb has repaired vs clean scores.
+function repairTable(posts) {
+  const stats = new Map();
+  let runs = 0;
+  for (const p of posts) {
+    if (!p.repairs) continue;
+    runs += 1;
+    for (const [label, kinds] of Object.entries(p.repairs)) {
+      const [stage, provider] = label.includes(':') ? label.split(':') : [label, '(consensus)'];
+      if (!stats.has(provider)) stats.set(provider, {});
+      const st = stats.get(provider);
+      st[stage] = st[stage] || { n: 0, repaired: 0, kinds: {} };
+      st[stage].n += 1;
+      if (kinds.length) st[stage].repaired += 1;
+      for (const k of kinds) st[stage].kinds[k] = (st[stage].kinds[k] || 0) + 1;
+    }
+  }
+  const head = h('h2', {}, 'Parser repairs');
+  if (!runs) return h('div', {}, head, h('p', { class: 'muted' }, 'No run in view recorded repairs (they are recorded from run record schema 2).'));
+  const cell = (st) => {
+    if (!st) return h('td', { class: 'num muted' }, '–');
+    const rate = st.repaired / st.n;
+    return h('td', { class: `num ${st.repaired ? 'warn' : ''}`, title: Object.entries(st.kinds).map(([k, n]) => `${k}: ${n}`).join('\n') || null },
+      `${st.repaired}/${st.n} (${(rate * 100).toFixed(0)}%)`);
+  };
+  const allKinds = (st) => Object.values(st).flatMap((x) => Object.entries(x.kinds));
+  return h('div', {}, head,
+    h('p', { class: 'muted small' }, `Stage outputs the parser had to fix, in the latest run of ${runs} post${runs === 1 ? '' : 's'}. `,
+      'Hover a cell for the kinds; ', h('code', {}, 'ruby scores.rb'), ' compares scores of repaired and clean outputs.'),
+    h('div', { class: 'scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['Forecaster', 'Forecast', 'Revision', 'Consensus', 'Kinds'].map((l, i) => h('th', { class: i && i < 4 ? 'num' : '' }, l)))),
+      h('tbody', {}, [...stats.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([provider, st]) => {
+        const kinds = {};
+        for (const [k, n] of allKinds(st)) kinds[k] = (kinds[k] || 0) + n;
+        return h('tr', {},
+          h('td', {}, provider),
+          cell(st.forecast), cell(st.revision), cell(st.consensus),
+          h('td', { class: 'mono small' }, Object.entries(kinds).map(([k, n]) => `${k} ×${n}`).join(', ') || '–'));
+      })))));
 }
 
 function groupTable(title, posts, keysOf) {
@@ -321,6 +387,7 @@ async function renderPost(postId) {
     return;
   }
   const { summary: sm, latest: lt, resolution: res, runs } = data;
+  systemPrompts = (lt && lt.system_prompts) || {};
   const type = sm.type;
   const parts = [
     h('p', { class: 'small' }, h('a', { href: '#/' }, '← All questions')),
@@ -347,7 +414,7 @@ async function renderPost(postId) {
     parts.push(h('h2', {}, 'Pipeline'), timeline(type, lt));
     parts.push(questionBlock(lt.question));
   }
-  parts.push(h('h2', {}, 'Run history'), runsTable(type, runs));
+  parts.push(h('h2', {}, 'Run history'), runsTable(type, runs), promptDiff(runs, data.prompt_texts || {}));
   app.replaceChildren(...parts);
   window.scrollTo(0, 0);
 }
@@ -370,13 +437,41 @@ function chartRows(type, lt, res) {
   for (const p of providers) {
     const f = lt.stages.forecast[p]; const r = lt.stages.revision[p];
     // Without a revision, the first forecast is the row's value.
-    rows.push({ label: p, value: r ? r.value : f && f.value, from: r && f ? f.value : null });
+    rows.push({ label: p, value: r ? r.value : f && f.value, from: r && f ? f.value : null,
+      repairs: [...repairList(f, 'forecast'), ...repairList(r, 'revision')] });
   }
   if (lt.baseline && lt.baseline.value != null) rows.push({ label: 'pooled revisions', value: lt.baseline.value, kind: 'pool' });
-  if (lt.stages.consensus) rows.push({ label: 'consensus', value: lt.stages.consensus.value, kind: 'consensus' });
+  if (lt.stages.consensus) rows.push({ label: 'consensus', value: lt.stages.consensus.value, kind: 'consensus', repairs: repairList(lt.stages.consensus) });
   if (lt.community) rows.push({ label: `community (${lt.community.forecaster_count ?? '?'})`, value: lt.community.value, kind: 'community' });
   if (res && res.my_forecast != null) rows.push({ label: 'final on Metaculus', value: res.my_forecast, kind: 'final' });
   return rows;
+}
+
+// A stage's repairs as readable lines, prefixed with the stage name when given.
+function repairList(e, prefix) {
+  return ((e && e.repairs) || []).map((r) => `${prefix ? `${prefix}: ` : ''}${repairText(r)}`);
+}
+
+function repairText(r) {
+  const d = r.detail;
+  const detail = d == null ? '' : typeof d === 'object' ? JSON.stringify(d) : String(d);
+  return `${(REPAIR_LABELS[r.kind] || r.kind)}${detail ? ` (${detail})` : ''}`;
+}
+
+const REPAIR_LABELS = {
+  probability_clamped: 'probability clamped',
+  percent_inferred: 'bare number read as a percentage',
+  missing_percentiles: 'percentiles missing',
+  monotonic_enforced: 'percentiles: monotonicity enforced',
+  probabilities_sum: 'probabilities don’t sum to 100%'
+};
+
+// A chart row's label, flagged when the parser repaired a value it shows.
+function rowLabel(r, y, x) {
+  const repaired = r.repairs && r.repairs.length;
+  return s('text', { x, y, 'text-anchor': 'end', 'font-weight': r.kind === 'consensus' ? 600 : null },
+    repaired ? s('tspan', { class: 'repair-flag' }, '⚑ ') : null, r.label,
+    repaired ? s('title', {}, `Parser repairs:\n${r.repairs.join('\n')}`) : null);
 }
 
 function forecastChart(type, rows, outcome, question) {
@@ -407,7 +502,7 @@ function lineChart(rows, outcome, { min, max, fmt, binary, unit }) {
     unit ? s('text', { class: 'axis', x: W - m.r, y: H - 2, 'text-anchor': 'end' }, unit) : null,
     rows.map((r, i) => {
       const c = color(r, i); const y = yc(i);
-      const g = [s('text', { x: m.l - 8, y: y + 4, 'text-anchor': 'end', 'font-weight': r.kind === 'consensus' ? 600 : null }, r.label)];
+      const g = [rowLabel(r, y + 4, m.l - 8)];
       if (binary) {
         if (isNum(r.from) && isNum(r.value) && Math.abs(x(r.from) - x(r.value)) > 2) {
           g.push(s('line', { x1: x(r.from), x2: x(r.value), y1: y, y2: y, stroke: c, 'stroke-width': 1.5, 'stroke-opacity': 0.6 }));
@@ -434,9 +529,10 @@ function lineChart(rows, outcome, { min, max, fmt, binary, unit }) {
     }),
     outcomeMarker(outcome, binary, x, m, H));
   return h('div', { class: 'chart' }, svg,
-    h('div', { class: 'legend muted' }, binary
+    h('div', { class: 'legend muted' }, (binary
       ? 'open dot = first forecast, filled = revision · dashed line = resolution'
-      : 'dashed = first forecast P10–P90 · solid = P5–P95, box = P20–P80, tick = P50 · dashed vertical = resolution'));
+      : 'dashed = first forecast P10–P90 · solid = P5–P95, box = P20–P80, tick = P50 · dashed vertical = resolution') +
+      (rows.some((r) => r.repairs && r.repairs.length) ? ' · ⚑ = parser repaired the value' : '')));
 }
 
 function outcomeMarker(outcome, binary, x, m, H) {
@@ -472,7 +568,7 @@ function mcChart(rows, outcome, question) {
     rows.map((r, i) => {
       const y = m.t + i * rowH + 4;
       let acc = 0;
-      const g = [s('text', { x: m.l - 8, y: y + 13, 'text-anchor': 'end', 'font-weight': r.kind === 'consensus' ? 600 : null }, r.label)];
+      const g = [rowLabel(r, y + 13, m.l - 8)];
       options.forEach((opt, j) => {
         const p = r.value && r.value[opt];
         if (!isNum(p)) return;
@@ -485,7 +581,8 @@ function mcChart(rows, outcome, question) {
     }));
   return h('div', { class: 'chart' }, svg,
     h('div', { class: 'legend' }, options.map((opt, j) => h('span', { class: opt === outcome ? 'good' : '' },
-      h('span', { class: 'sw', style: `background:${optColor(j)}` }), opt, opt === outcome ? ' ✓ resolved' : ''))));
+      h('span', { class: 'sw', style: `background:${optColor(j)}` }), opt, opt === outcome ? ' ✓ resolved' : '')),
+      rows.some((r) => r.repairs && r.repairs.length) ? h('span', { class: 'muted' }, '⚑ = parser repaired the value') : null));
 }
 
 // How far a forecaster moved between forecast and revision.
@@ -539,18 +636,62 @@ function comparisonTable(type, lt, res) {
     lt.baseline && lt.baseline.text ? h('details', { class: 'inner' }, h('summary', {}, 'Baseline as shown to consensus'), h('pre', { class: 'text' }, lt.baseline.text)) : null);
 }
 
-function stageDetails(name, type, e, open = false) {
+// The latest run's system prompt texts by sha, set when a post is rendered.
+let systemPrompts = {};
+
+function stageDetails(name, type, e, open = false, id = null) {
   if (!e) return null;
   const tokens = isNum(e.prompt_tokens) ? `${e.prompt_tokens.toLocaleString()} → ${(e.completion_tokens || 0).toLocaleString()} tok` : null;
-  return h('details', { class: 'stage', open },
+  const repairs = repairList(e);
+  return h('details', { class: 'stage', open, id },
     h('summary', {},
       h('span', { class: 'name' }, name),
       e.value !== undefined ? h('span', { class: 'val mono' }, valueText(type, e.value)) : null,
+      repairs.length ? h('span', { class: 'badge warn', title: repairs.join('\n') }, `${repairs.length} repair${repairs.length === 1 ? '' : 's'}`) : null,
       h('span', { class: 'muted small' }, [e.model, e.host && `via ${e.host}`, money(e.cost), tokens,
         e.prompt_version && `prompt ${e.prompt_version.slice(0, 8)}`].filter(Boolean).join(' · '))),
     h('div', { class: 'stage-body' },
+      repairs.length ? h('div', { class: 'repairs' }, h('b', {}, 'Parser repairs: '),
+        h('ul', {}, repairs.map((r) => h('li', { class: 'mono small' }, r)))) : null,
+      promptBlock(e.prompt),
       e.reasoning ? h('details', { class: 'inner' }, h('summary', {}, 'Model reasoning'), h('pre', { class: 'text' }, e.reasoning)) : null,
+      h('div', { class: 'label muted small' }, 'Response'),
       h('pre', { class: 'text' }, e.content || '(empty)')));
+}
+
+// What the model was asked: system prompt, messages and request parameters
+// (run record schema 2). Older stages say the prompt wasn't recorded.
+function promptBlock(prompt) {
+  if (!prompt) return h('p', { class: 'muted small' }, 'Prompt not recorded (run record schema 1, or a stage cached before prompts were recorded).');
+  const sha = prompt.system_prompt_sha;
+  const system = sha && systemPrompts[sha];
+  const req = prompt.request || {};
+  const params = Object.entries(req).filter(([k]) => k !== 'model')
+    .map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`);
+  return h('details', { class: 'inner' },
+    h('summary', {}, 'Prompt', params.length || req.model
+      ? h('span', { class: 'mono small' }, ` · ${[req.model, ...params].filter(Boolean).join(' · ')}`) : null),
+    h('div', { class: 'label muted small' }, 'System', sha ? h('span', { class: 'mono' }, ` ${sha.slice(0, 12)}`) : null),
+    system ? h('pre', { class: 'text' }, system)
+      : h('p', { class: 'muted small' }, sha ? `The text of system prompt ${sha} isn’t in this run record.` : 'No system prompt recorded.'),
+    (prompt.messages || []).map((m) => [
+      h('div', { class: 'label muted small' }, m.role || 'message'),
+      h('pre', { class: 'text' }, messageContent(m))]));
+}
+
+const RESEARCH_MARKER = '[[research brief: see the Research stage]]';
+
+// Message text with the elided research brief as a link to the Research stage.
+function messageContent(m) {
+  if (!m.research_elided) return m.content;
+  return m.content.split(RESEARCH_MARKER).flatMap((part, i) => (i ? [h('a', {
+    href: '#', class: 'research-ref',
+    onclick: (ev) => {
+      ev.preventDefault();
+      const el = document.getElementById('stage-research');
+      if (el) { el.open = true; el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    }
+  }, '[research brief, quoted verbatim: see the Research stage]'), part] : [part]));
 }
 
 function timeline(type, lt) {
@@ -566,7 +707,7 @@ function timeline(type, lt) {
           a.url ? h('a', { href: a.url, target: '_blank', rel: 'noopener noreferrer' }, a.title || a.url) : (a.title || '–'),
           h('div', { class: 'muted small' }, [a.source, a.pub_date, a.block].filter(Boolean).join(' · '))))))) : h('p', { class: 'muted' }, 'No news.'),
     h('div', { class: 'timeline-step' }, '2 · Research'),
-    lt.research ? stageDetails('Research', type, { ...lt.research, value: undefined }) : h('p', { class: 'muted' }, 'No research.'),
+    lt.research ? stageDetails('Research', type, { ...lt.research, value: undefined }, false, 'stage-research') : h('p', { class: 'muted' }, 'No research.'),
     h('div', { class: 'timeline-step' }, '3 · Forecasts'),
     Object.entries(st.forecast || {}).map(([p, e]) => stageDetails(p, type, e)),
     h('div', { class: 'timeline-step' }, '4 · Revisions'),
@@ -600,6 +741,71 @@ function runsTable(type, runs) {
       h('td', { class: 'mono small' }, (r.prompt_version || '–').slice(0, 8)),
       h('td', { class: 'small' }, runLink(r.run) || '–'),
       h('td', { class: 'small bad' }, [r.failed_stages && r.failed_stages.join(', '), r.error].filter(Boolean).join(': ')))))));
+}
+
+// Line diff of one stage's prompt between two runs under different prompt
+// versions. The builder writes prompt texts only when there are such runs.
+function promptDiff(runs, texts) {
+  const withPrompts = runs.map((r, i) => ({ ...r, i })).filter((r) => r.prompts && Object.keys(r.prompts).length);
+  if (!Object.keys(texts).length || withPrompts.length < 2) return null;
+  const runLabel = (r) => `${date(r.recorded_at)} · prompt ${(r.prompt_version || '–').slice(0, 8)}`;
+  const newest = withPrompts[withPrompts.length - 1];
+  const older = [...withPrompts].reverse().find((r) => r.prompt_version !== newest.prompt_version) || withPrompts[0];
+  const state = { a: older.i, b: newest.i, stage: 'consensus' };
+  const out = h('div', {});
+  const stages = () => [...new Set([state.a, state.b].flatMap((i) => Object.keys(runs[i].prompts || {})))];
+  const runSelect = (key) => h('select', { 'aria-label': key === 'a' ? 'Older run' : 'Newer run', onchange: (e) => { state[key] = +e.target.value; draw(); } },
+    withPrompts.map((r) => h('option', { value: r.i, selected: r.i === state[key] }, runLabel(r))));
+  const stageSelect = h('select', { 'aria-label': 'Stage', onchange: (e) => { state.stage = e.target.value; draw(); } });
+  function draw() {
+    const names = stages();
+    if (!names.includes(state.stage)) state.stage = names.includes('consensus') ? 'consensus' : names[0];
+    stageSelect.replaceChildren(...names.map((n) => h('option', { value: n, selected: n === state.stage }, n)));
+    const ka = runs[state.a].prompts[state.stage]; const kb = runs[state.b].prompts[state.stage];
+    if (!ka || !kb) { out.replaceChildren(h('p', { class: 'muted' }, 'This stage’s prompt isn’t recorded in both runs.')); return; }
+    if (ka === kb) { out.replaceChildren(h('p', { class: 'muted' }, 'Identical prompts.')); return; }
+    out.replaceChildren(diffView(texts[ka] || '', texts[kb] || ''));
+  }
+  draw();
+  return h('details', { class: 'stage' },
+    h('summary', {}, h('span', { class: 'name' }, 'Compare prompts'), h('span', { class: 'muted small' }, 'line diff of a stage’s prompt between runs')),
+    h('div', { class: 'stage-body' },
+      h('div', { class: 'filters' }, runSelect('a'), '→', runSelect('b'), stageSelect),
+      out));
+}
+
+// Plain LCS line diff; unchanged runs longer than 6 lines are collapsed.
+function diffView(a, b) {
+  const x = a.split('\n'); const y = b.split('\n');
+  const n = x.length; const m = y.length;
+  const lcs = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) for (let j = m - 1; j >= 0; j -= 1) {
+    lcs[i][j] = x[i] === y[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  }
+  const ops = [];
+  let i = 0; let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && x[i] === y[j]) { ops.push([' ', x[i]]); i += 1; j += 1; }
+    else if (j < m && (i >= n || lcs[i][j + 1] >= lcs[i + 1][j])) { ops.push(['+', y[j]]); j += 1; }
+    else { ops.push(['-', x[i]]); i += 1; }
+  }
+  const lines = [];
+  for (let k = 0; k < ops.length;) {
+    let e = k;
+    while (e < ops.length && ops[e][0] === ' ') e += 1;
+    if (e - k > 6) {
+      lines.push(...ops.slice(k, k + 3), ['…', `${e - k - 6} unchanged lines`], ...ops.slice(e - 3, e));
+      k = e;
+    } else if (e > k) {
+      lines.push(...ops.slice(k, e));
+      k = e;
+    } else {
+      lines.push(ops[k]);
+      k += 1;
+    }
+  }
+  const cls = { '+': 'add', '-': 'del', '…': 'muted', ' ': '' };
+  return h('pre', { class: 'text diff' }, lines.map(([op, t]) => h('span', { class: cls[op] }, `${op === '…' ? '  ' : `${op} `}${t}\n`)));
 }
 
 // ---------- routing ----------

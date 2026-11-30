@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require 'digest'
 require 'fileutils'
 require 'json'
 require 'time'
@@ -18,8 +19,8 @@ require_relative 'scoring'
 #   data/index.json          one compact row per post, for the list and the
 #                            across-question views
 #   data/posts/{post_id}.json  the latest submitted run in full (stage
-#                            reasoning, news, research), plus every run's
-#                            summary and the resolution
+#                            reasoning and prompts, news, research), plus
+#                            every run's summary and the resolution
 #
 # The data is loaded with fetch(), so the output must be served over HTTP
 # (`rake site`, or site.rb --serve); full reasoning for every post is too large
@@ -33,6 +34,11 @@ module SiteBuilder
   APP_FILES = %w[index.html app.js app.css].freeze
   DEFAULT_OUT = './tmp/site'
   PERCENTILES = [5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95].freeze
+  # Stands in for the research brief where a user message quotes it verbatim;
+  # the page links it to the Research stage, which holds the text once.
+  RESEARCH_MARKER = '[[research brief: see the Research stage]]'
+  # Shorter text isn't worth eliding and could match by accident.
+  MIN_ELIDED_RESEARCH = 200
 
   module_function
 
@@ -76,10 +82,13 @@ module SiteBuilder
     question = latest && Metaculus::Question.new(data: latest['question'] || {})
     detail = latest && run_detail(latest, question)
     resolution_entry = resolution && resolution_detail(resolution, question)
+    prompt_texts = {}
+    runs = records.map { |r| run_summary(r, question, prompt_texts) }
     {
       'summary' => summary(post_id, records, latest, detail, resolution_entry),
       'latest' => detail,
-      'runs' => records.map { |r| run_summary(r, question) },
+      'runs' => runs,
+      'prompt_texts' => prompt_diffable?(runs) ? prompt_texts : {},
       'resolution' => resolution_entry
     }
   end
@@ -102,6 +111,7 @@ module SiteBuilder
       'baseline' => detail&.dig('baseline', 'value'),
       'community' => detail&.dig('community', 'value'),
       'cost' => detail&.fetch('cost', nil),
+      'repairs' => latest && repairs_by_stage(latest),
       'resolution_status' => resolution&.fetch('status', nil),
       'resolution_label' => resolution&.fetch('label', nil),
       'outcome' => resolution&.fetch('outcome', nil),
@@ -115,7 +125,16 @@ module SiteBuilder
     Array(record&.dig('question', 'projects', 'tournament')).filter_map { |t| t['slug'] }
   end
 
-  def run_summary(record, question)
+  # {label => [repair kind, ...]} for each stage of the run that recorded
+  # repairs ([] when it parsed cleanly), labelled as Scoring.repair_rows does
+  # (forecast:openai, revision:gemini, consensus); nil when none did (schema
+  # v1 records). Kinds only, so the index stays small.
+  def repairs_by_stage(record)
+    rows = Scoring.repair_rows(record)
+    rows.empty? ? nil : rows.to_h { |_, label, repairs| [label, repairs.map { |r| r['kind'] }] }
+  end
+
+  def run_summary(record, question, prompt_texts = {})
     consensus = record.dig('stages', 'consensus')
     {
       'key' => record['key'],
@@ -127,14 +146,69 @@ module SiteBuilder
       'cost' => record['stages'] && run_cost(record),
       'failed_stages' => record['failed_stages'],
       'error' => record['error'],
-      'question_type' => question&.type
+      'question_type' => question&.type,
+      'prompts' => run_prompts(record, prompt_texts)
     }
+  end
+
+  # Each stage's whole prompt as one plain text, for diffing between runs:
+  # {label => key} on the run, the texts once per post under prompt_texts
+  # (identical prompts across runs share a key). Stages without a recorded
+  # prompt are left out.
+  def run_prompts(record, prompt_texts)
+    return {} unless record['status'] == 'submitted'
+
+    brief = research_brief(record['research'])
+    system_prompts = record['system_prompts'] || {}
+    stage_entries(record).each_with_object({}) do |(label, raw), out|
+      prompt = prompt_detail(raw, label == 'research' ? nil : brief)
+      next unless prompt
+
+      text = prompt_text(prompt, system_prompts)
+      key = Digest::SHA256.hexdigest(text)[0, 16]
+      prompt_texts[key] = text
+      out[label] = key
+    end
+  end
+
+  # [[label, raw response], ...] for research and every stage of a run.
+  def stage_entries(record)
+    stages = record['stages'] || {}
+    entries = [['research', record['research']]]
+    %w[forecast revision].each do |stage|
+      (stages[stage] || {}).each { |provider, raw| entries << ["#{stage}:#{provider}", raw] }
+    end
+    entries << ['consensus', stages['consensus']]
+    entries.select { |_, raw| raw.is_a?(Hash) }
+  end
+
+  def prompt_text(prompt, system_prompts)
+    sha = prompt['system_prompt_sha']
+    system = system_prompts[sha] || (sha ? "(system prompt #{sha} not in the record)" : '(no system prompt recorded)')
+    parts = ["=== system ===\n#{system}"]
+    prompt['messages'].each { |m| parts << "=== #{m['role']} ===\n#{m['content']}" }
+    parts << "=== request ===\n#{JSON.pretty_generate(prompt['request'])}" if prompt['request']
+    parts.join("\n\n")
+  end
+
+  # Diffs are offered only between runs under different prompt versions, so
+  # the texts are written only when there are at least two.
+  def prompt_diffable?(runs)
+    runs.reject { |r| r['prompts'].empty? }.map { |r| r['prompt_version'] }.uniq.length > 1
   end
 
   def run_detail(record, question)
     q = question.data['question'] || {}
     revisions = record.dig('stages', 'revision') || {}
     forecasts = record.dig('stages', 'forecast') || {}
+    brief = research_brief(record['research'])
+    entry = ->(raw) { stage_entry(raw, research_brief: brief) }
+    stages = {
+      'forecast' => forecasts.transform_values(&entry),
+      'revision' => revisions.transform_values(&entry),
+      'consensus' => record.dig('stages', 'consensus')&.then(&entry)
+    }
+    research = record['research'] && stage_entry(record['research'])
     {
       'recorded_at' => record['recorded_at'],
       'key' => record['key'],
@@ -143,12 +217,10 @@ module SiteBuilder
       'prompt_versions' => record['prompt_versions'],
       'question' => question_detail(question.data, q),
       'news' => news_detail(record['news']),
-      'research' => record['research'] && stage_entry(record['research']),
-      'stages' => {
-        'forecast' => forecasts.transform_values { |e| stage_entry(e) },
-        'revision' => revisions.transform_values { |e| stage_entry(e) },
-        'consensus' => record.dig('stages', 'consensus')&.then { |e| stage_entry(e) }
-      },
+      'research' => research,
+      'stages' => stages,
+      'system_prompts' => used_system_prompts(record['system_prompts'], [research, *stages['forecast'].values,
+                                                                         *stages['revision'].values, stages['consensus']]),
       'baseline' => baseline(question, revisions, record['mechanical_baseline']),
       'community' => community(question, q),
       'submission' => record['submission'],
@@ -185,8 +257,55 @@ module SiteBuilder
     }
   end
 
-  # What the page shows for one raw LLM response.
-  def stage_entry(raw)
+  # The record's system prompt texts the page's stage entries refer to.
+  def used_system_prompts(system_prompts, entries)
+    shas = entries.filter_map { |e| e&.dig('prompt', 'system_prompt_sha') }
+    (system_prompts || {}).slice(*shas)
+  end
+
+  # The research brief as forecasts, revisions and consensus quote it, or nil
+  # when there is none worth eliding. Mirrors load_research(strip_tags:
+  # 'research_summary') in lib/utility.rb: the choices' content joined, with
+  # research_summary blocks removed and the result stripped.
+  def research_brief(research)
+    return nil unless research.is_a?(Hash)
+
+    content = Array(research['choices']).map { |c| c.dig('message', 'content').to_s }.join("\n")
+    brief = content.gsub(%r{<research_summary>([\s\S]*?)</research_summary>}, '').strip
+    brief.length >= MIN_ELIDED_RESEARCH ? brief : nil
+  end
+
+  # The request behind a response (run record schema 2): the system prompt's
+  # sha (its text is in the record's system_prompts), the other messages as
+  # plain text, and the request parameters. A research brief quoted verbatim
+  # in a message is replaced by RESEARCH_MARKER. Nil when not recorded
+  # (schema 1, or a stage cached before requests were recorded); the page
+  # never re-renders one.
+  def prompt_detail(raw, research_brief = nil)
+    return nil unless raw['system_prompt_sha'] || raw['messages']
+
+    messages = Array(raw['messages']).map do |m|
+      content = message_text(m['content'])
+      elided = research_brief && content.include?(research_brief)
+      { 'role' => m['role'], 'content' => elided ? content.gsub(research_brief, RESEARCH_MARKER) : content,
+        'research_elided' => elided || nil }.compact
+    end
+    { 'system_prompt_sha' => raw['system_prompt_sha'], 'messages' => messages, 'request' => raw['request'] }
+  end
+
+  # Message content as text: a string, or the text of content parts.
+  def message_text(content)
+    case content
+    when String then content
+    when Array then content.map { |part| part.is_a?(Hash) ? part['text'] || JSON.generate(part) : part.to_s }.join("\n")
+    when nil then ''
+    else JSON.generate(content)
+    end
+  end
+
+  # What the page shows for one raw LLM response. repairs is nil when not
+  # recorded (schema 1), [] when the output parsed cleanly.
+  def stage_entry(raw, research_brief: nil)
     message = raw.dig('choices', 0, 'message') || {}
     usage = raw['usage'] || {}
     {
@@ -198,7 +317,9 @@ module SiteBuilder
       'completion_tokens' => usage['completion_tokens'],
       'content' => Array(raw['choices']).map { |c| c.dig('message', 'content') }.compact.join("\n"),
       'reasoning' => message['reasoning'],
-      'value' => raw['value']
+      'value' => raw['value'],
+      'repairs' => raw['repairs'],
+      'prompt' => prompt_detail(raw, research_brief)
     }
   end
 

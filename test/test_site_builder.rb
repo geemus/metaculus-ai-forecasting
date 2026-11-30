@@ -204,6 +204,108 @@ class TestSiteBuilder < Minitest::Test
     assert_match(%r{skipping runs/9/bad.json}, err)
   end
 
+  BRIEF = "## Base Rate\n#{'Evidence line. ' * 20}".strip.freeze
+  SYSTEM = 'You are a superforecaster.'
+  SHA = Digest::SHA256.hexdigest(SYSTEM)
+
+  # A schema 2 stage entry: the request it was sent and the parser's repairs.
+  def v2_entry(value, user: "Question.\n<research>\n#{BRIEF}\n</research>\nForecast.", repairs: [], sha: SHA)
+    entry(value, 'system_prompt_sha' => sha, 'messages' => [{ 'role' => 'user', 'content' => user }],
+                 'request' => { 'model' => 'm/x', 'temperature' => 0.2 }, 'repairs' => repairs)
+  end
+
+  def v2_run(at = '2026-11-01T00:00:00Z', prompt_version: 'abc123', forecast_repairs: [], consensus_sha: SHA)
+    record = binary_run(at, schema_version: 2, prompt_version: prompt_version, system_prompts: { SHA => SYSTEM },
+                            research: entry(nil, cost: 0.5, content: "#{BRIEF}\n<research_summary>s</research_summary>",
+                                                 'system_prompt_sha' => SHA,
+                                                 'messages' => [{ 'type' => 'message', 'role' => 'user', 'content' => 'Research this.' }]))
+    record['stages']['forecast'] = { 'openai' => v2_entry(0.3, repairs: forecast_repairs), 'gemini' => v2_entry(0.5) }
+    record['stages']['revision'] = { 'openai' => v2_entry(0.35), 'gemini' => v2_entry(0.45) }
+    record['stages']['consensus'] = v2_entry(0.4, sha: consensus_sha, user: "Combine #{prompt_version}.")
+    record
+  end
+
+  def test_stage_prompt_and_system_prompts
+    put_run(v2_run)
+    _, post = build
+    latest = post.call(1)['latest']
+    prompt = latest.dig('stages', 'forecast', 'openai', 'prompt')
+    assert_equal SHA, prompt['system_prompt_sha']
+    assert_equal({ SHA => SYSTEM }, latest['system_prompts'])
+    assert_equal({ 'model' => 'm/x', 'temperature' => 0.2 }, prompt['request'])
+    message = prompt['messages'].first
+    assert_equal 'user', message['role']
+    assert message['research_elided']
+    assert_equal "Question.\n<research>\n#{SiteBuilder::RESEARCH_MARKER}\n</research>\nForecast.", message['content']
+    research_prompt = latest.dig('research', 'prompt')
+    assert_equal [{ 'role' => 'user', 'content' => 'Research this.' }], research_prompt['messages']
+  end
+
+  def test_research_not_elided_unless_verbatim
+    record = v2_run
+    record['stages']['forecast']['openai'] = v2_entry(0.3, user: "<research>\nolder brief #{'x' * 300}\n</research>")
+    put_run(record)
+    _, post = build
+    message = post.call(1).dig('latest', 'stages', 'forecast', 'openai', 'prompt', 'messages', 0)
+    refute message.key?('research_elided')
+    assert_includes message['content'], 'older brief'
+  end
+
+  def test_unknown_system_prompt_sha_keeps_the_sha
+    put_run(v2_run(consensus_sha: 'f' * 64))
+    _, post = build
+    latest = post.call(1)['latest']
+    assert_equal 'f' * 64, latest.dig('stages', 'consensus', 'prompt', 'system_prompt_sha')
+    refute latest['system_prompts'].key?('f' * 64)
+  end
+
+  def test_v1_record_has_no_prompt_or_repairs
+    put_run(binary_run)
+    rows, post = build
+    revision = post.call(1).dig('latest', 'stages', 'revision', 'openai')
+    assert_nil revision['prompt']
+    assert_nil revision['repairs']
+    assert_empty post.call(1).dig('latest', 'system_prompts')
+    assert_nil rows.first['repairs']
+    assert_empty post.call(1)['prompt_texts']
+  end
+
+  def test_repairs_per_stage_and_in_index
+    repair = { 'kind' => 'probability_clamped', 'detail' => { 'from' => 1.0, 'to' => 0.999 } }
+    put_run(v2_run(forecast_repairs: [repair]))
+    rows, post = build
+    assert_equal [repair], post.call(1).dig('latest', 'stages', 'forecast', 'openai', 'repairs')
+    assert_equal [], post.call(1).dig('latest', 'stages', 'forecast', 'gemini', 'repairs')
+    repairs = rows.first['repairs']
+    assert_equal ['probability_clamped'], repairs['forecast:openai']
+    assert_equal [], repairs['consensus']
+    assert_equal 5, repairs.length
+  end
+
+  def test_prompt_texts_for_diffing_runs_with_different_prompt_versions
+    put_run(v2_run('2026-11-01T00:00:00Z', prompt_version: 'v1'))
+    put_run(v2_run('2026-11-02T00:00:00Z', prompt_version: 'v2'))
+    _, post = build
+    data = post.call(1)
+    first, second = data['runs'].map { |r| r['prompts'] }
+    assert_equal %w[research forecast:openai forecast:gemini revision:openai revision:gemini consensus], first.keys
+    assert_equal first['forecast:openai'], second['forecast:openai'], 'identical prompts share a key'
+    refute_equal first['consensus'], second['consensus']
+    text = data['prompt_texts'][second['consensus']]
+    assert_includes text, "=== system ===\n#{SYSTEM}"
+    assert_includes text, "=== user ===\nCombine v2."
+    assert_includes data['prompt_texts'][first['forecast:openai']], SiteBuilder::RESEARCH_MARKER
+  end
+
+  def test_no_prompt_texts_under_one_prompt_version
+    put_run(v2_run('2026-11-01T00:00:00Z'))
+    put_run(v2_run('2026-11-02T00:00:00Z'))
+    _, post = build
+    data = post.call(1)
+    assert_empty data['prompt_texts']
+    assert_equal 6, data['runs'].last['prompts'].length
+  end
+
   def test_rebuild_removes_stale_post_data
     put_run(binary_run)
     build
