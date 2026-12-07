@@ -44,7 +44,7 @@ GEM
       prism (>= 1.7)
       racc
     ruby-progressbar (1.13.0)
-    rubyzip (3.7.0)
+    rubyzip (3.7.1)
     simplecov (1.3.2)
     unicode-display_width (3.3.0)
       unicode-emoji (~> 4.3)
