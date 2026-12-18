@@ -234,8 +234,13 @@ ruby scores.rb --check-metaculus      # score the forecast Metaculus holds and
                                       # compare with its spot_baseline_score
 ```
 
-`tournament_retro.rb` uses the same scores. It reads the run store from
-`RUN_STORE_DIR` (default `tmp/run_store`, so sync it first): questions with a
+`scores.rb`, `tournament_retro.rb` and `site.rb` sync `runs/` and
+`resolutions/` into `RUN_STORE_DIR` (default `tmp/run_store`) before reading,
+when a bucket is known (`--bucket`, `RUN_STORE_BUCKET`, or the repository
+variable via `gh`; `lib/run_store_sync.rb`). `--no-sync` reads what's already
+there.
+
+`tournament_retro.rb` uses the same scores. Questions with a
 run record get the record's full data plus their scores, and the questions
 `Scoring.select_for_excerpts` picks (the lowest consensus scores, a forecaster
 beating the consensus by 25+ points, revisions that moved 0.15+) also get the

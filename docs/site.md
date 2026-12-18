@@ -13,7 +13,8 @@ rake site:tests    # the same, keeping test questions (578, 14333, 22427, 38880)
 rake site:build    # sync and build into tmp/site/ without serving
 ```
 
-- **Bucket:** taken from `--bucket`, else `RUN_STORE_BUCKET`, else the
+- **Bucket:** (shared with `scores.rb` and `tournament_retro.rb` through
+  `lib/run_store_sync.rb`) taken from `--bucket`, else `RUN_STORE_BUCKET`, else the
   repository's `RUN_STORE_BUCKET` Actions variable, read with `gh variable get`.
   If you have `gh` logged in, nothing needs configuring.
 - **Sync:** when a bucket is known, `aws s3 sync` copies `runs/` and
