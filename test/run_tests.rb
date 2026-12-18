@@ -4,6 +4,7 @@
 
 require_relative 'test_helper'
 require_relative 'test_aggregation'
+require_relative 'test_pooled_forecast'
 require_relative 'test_continuous_cdf'
 require_relative 'test_metaculus'
 require_relative 'test_prompts'

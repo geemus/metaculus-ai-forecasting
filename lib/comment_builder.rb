@@ -4,12 +4,14 @@ require_relative 'asknews'
 
 # Builds the structured pipeline comment posted to Metaculus with each forecast
 # (research summary, per-forecaster positions, consensus analysis, prompt versions).
+# The submission is the mechanical pool (PooledForecast) or, without one, the
+# LLM consensus; the consensus analysis is shown either way.
 module CommentBuilder
   MAX_COMMENT_LENGTH = 10_000
 
   module_function
 
-  def build_pipeline_comment(post_id, question, consensus_response, revised_forecasts)
+  def build_pipeline_comment(post_id, question, consensus_response, revised_forecasts, submission: consensus_response)
     baseline = begin
       mechanical_baseline(question, revised_forecasts)
     rescue StandardError
@@ -17,12 +19,12 @@ module CommentBuilder
     end
 
     sections = [
-      build_pipeline_overview(post_id, question, baseline, consensus_response, revised_forecasts),
+      build_pipeline_overview(post_id, question, baseline, consensus_response, revised_forecasts, submission: submission),
       build_news_summary(post_id),
       build_research_summary(post_id),
       build_forecaster_positions(post_id, question, revised_forecasts),
-      build_consensus_analysis(consensus_response),
-      build_final_forecast(question, consensus_response)
+      build_consensus_analysis(consensus_response, submitted: submission.equal?(consensus_response)),
+      build_final_forecast(question, submission)
     ]
 
     comment = sections.join("\n\n---\n\n")
@@ -31,7 +33,8 @@ module CommentBuilder
 
   # ─── Pipeline Overview ───────────────────────────────────────────────
 
-  def build_pipeline_overview(post_id, question, baseline, consensus_response = nil, revised_forecasts = [])
+  def build_pipeline_overview(post_id, question, baseline, consensus_response = nil, revised_forecasts = [], # rubocop:disable Metrics/ParameterLists
+                              submission: consensus_response)
     news_meta = news_metadata(post_id)
 
     lines = []
@@ -39,9 +42,10 @@ module CommentBuilder
     lines << "- **Question**: #{question.title}"
     lines << "- **Type**: #{question.type}"
     lines << "- **Post ID**: #{post_id}"
-    lines << "- **Stages**: News → Research → #{Provider::FORECASTERS.size} Forecasters → Delphi Revise → Consensus"
+    lines << "- **Stages**: News → Research → #{Provider::FORECASTERS.size} Forecasters → Delphi Revise → Pool + Consensus"
     lines << "- **News**: #{news_meta}" if news_meta
     lines << "- **Mechanical Baseline**: #{baseline.split("\n").first}" if baseline
+    lines << "- **Submitted**: #{submission_source(submission)}"
     lines << "- **Prompt Version**: #{build_prompt_version(post_id, consensus_response, revised_forecasts)}"
     lines.join("\n")
   end
@@ -161,7 +165,6 @@ module CommentBuilder
                        'N/A'
                      end
 
-      confidence = forecast.extracted_content('confidence') || 'N/A'
       argument = extract_key_argument(forecast)
       # The model the API actually served: forecasters request ~*-latest
       # aliases, so the provider name alone doesn't pin the model version.
@@ -170,7 +173,7 @@ module CommentBuilder
       # The host that served it: OpenRouter may fall back to a third-party host.
       host_attr = forecast.host ? %( host="#{xml_escape(forecast.host)}") : ''
 
-      %(<forecaster provider="#{xml_escape(provider)}"#{model_attr}#{host_attr} value="#{xml_escape(value)}" pre_revision="#{xml_escape(pre_revision)}" confidence="#{xml_escape(confidence)}">\n#{xml_escape(argument)}\n</forecaster>)
+      %(<forecaster provider="#{xml_escape(provider)}"#{model_attr}#{host_attr} value="#{xml_escape(value)}" pre_revision="#{xml_escape(pre_revision)}">\n#{xml_escape(argument)}\n</forecaster>)
     end
 
     ['## Forecaster Positions', *elements].join("\n")
@@ -236,7 +239,10 @@ module CommentBuilder
 
   # ─── Consensus Analysis ──────────────────────────────────────────────
 
-  def build_consensus_analysis(consensus_response)
+  def build_consensus_analysis(consensus_response, submitted: true)
+    heading = submitted ? '## Consensus Analysis' : '## Consensus Analysis (not submitted)'
+    return "#{heading}\n<consensus_analysis>\n_Consensus unavailable._\n</consensus_analysis>" unless consensus_response
+
     think = consensus_response.extracted_content('think')
 
     content = if think && !think.empty?
@@ -248,13 +254,13 @@ module CommentBuilder
 
     content = '_No analysis available._' if content.nil? || content.strip.empty?
 
-    "## Consensus Analysis\n<consensus_analysis>\n#{content.strip}\n</consensus_analysis>"
+    "#{heading}\n<consensus_analysis>\n#{content.strip}\n</consensus_analysis>"
   end
 
   # ─── Final Forecast ──────────────────────────────────────────────────
 
-  def build_final_forecast(question, consensus_response)
-    content = consensus_response.content
+  def build_final_forecast(question, submission)
+    content = submission.content
 
     xml_block = case question.type
                 when 'binary'
@@ -275,6 +281,15 @@ module CommentBuilder
   end
 
   # ─── Helpers ─────────────────────────────────────────────────────────
+
+  def submission_source(submission)
+    if submission.is_a?(PooledForecast)
+      excluded = submission.excluded.empty? ? '' : " (left out, unparseable: #{submission.excluded.keys.join(', ')})"
+      "mechanical pool of #{submission.providers.join(', ')}#{excluded}; the LLM consensus is recorded for comparison"
+    else
+      'LLM consensus (no mechanical pool)'
+    end
+  end
 
   def news_metadata(post_id)
     news_path = cache_path(post_id, 'news.json')

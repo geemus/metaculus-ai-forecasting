@@ -13,26 +13,42 @@ exit if should_skip_forecast?(question, post_id)
 @research_output = load_research(post_id, strip_tags: 'research_summary')
 @revised_forecasts = load_forecasts(post_id, type: 'revision')
 @mechanical_baseline = mechanical_baseline(question, @revised_forecasts)
+# The pool is what gets submitted. The LLM consensus still runs and is
+# recorded, unsubmitted, so retros can keep testing whether its edits to the
+# pool gain score; it is submitted only when there is no pool.
+pool = PooledForecast.build(question, @revised_forecasts)
 
 retries_remaining = 3
 submitted = false
 last_error = nil
+consensus = nil
 
 begin
   provider = :deepseek
   Formatador.display "\n[bold][green]# Superforecaster: Summarizing Consensus(#{post_id})…[/] "
-  consensus_json = cache(post_id, 'forecasts/consensus.json') do
-    llm = Provider.new(provider, system: CONSENSUS_SYSTEM_PROMPT)
-    consensus_prompt = consensus_prompt_with_type(llm, question, FORECAST_CONSENSUS_PROMPT_TEMPLATE)
-    cache_write(post_id, 'inputs/consensus.md', consensus_prompt)
-    consensus = llm.eval({ role: 'user', content: consensus_prompt })
-    cache_write(post_id, 'outputs/consensus.md', consensus.content)
-    consensus.stamp_prompt_version!.to_json
-  end
-  consensus = Response.new(provider, json: consensus_json)
-  puts consensus.content
+  consensus = begin
+    consensus_json = cache(post_id, 'forecasts/consensus.json') do
+      llm = Provider.new(provider, system: CONSENSUS_SYSTEM_PROMPT)
+      consensus_prompt = consensus_prompt_with_type(llm, question, FORECAST_CONSENSUS_PROMPT_TEMPLATE)
+      cache_write(post_id, 'inputs/consensus.md', consensus_prompt)
+      response = llm.eval({ role: 'user', content: consensus_prompt })
+      cache_write(post_id, 'outputs/consensus.md', response.content)
+      response.stamp_prompt_version!.to_json
+    end
+    Response.new(provider, json: consensus_json)
+  rescue StandardError => e
+    # On the last attempt, the pool goes in without the shadow consensus.
+    raise unless pool && retries_remaining == 1
 
-  question.submit(consensus, comment_text: CommentBuilder.build_pipeline_comment(post_id, question, consensus, @revised_forecasts))
+    warn "WARNING: consensus failed, submitting the pool without it: #{e.class}: #{e.message}"
+    nil
+  end
+  puts consensus.content if consensus
+
+  submission = pool || consensus
+  Formatador.display_line("[bold][green]# Submitting #{pool ? "the pool of #{pool.providers.join(', ')}" : 'the LLM consensus (no pool)'}[/]")
+  question.submit(submission, comment_text: CommentBuilder.build_pipeline_comment(post_id, question, consensus, @revised_forecasts,
+                                                                                  submission: submission))
 
   submitted = true
 rescue StandardError => e
@@ -56,7 +72,8 @@ if submitted
       warn "WARNING: original forecasts unavailable for run record: #{e.message}"
       []
     end
-    key = RunRecord.save(post_id: post_id, question: question, consensus: consensus,
+    key = RunRecord.save(post_id: post_id, question: question, consensus: consensus, pool: pool,
+                         submitted_from: pool ? 'pool' : 'consensus',
                          forecasts: original_forecasts, revisions: @revised_forecasts,
                          mechanical_baseline: @mechanical_baseline)
     Formatador.display_line("[green]# Run record: #{key}[/]") if key

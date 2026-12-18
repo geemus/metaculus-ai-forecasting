@@ -21,7 +21,7 @@ resolutions/{post_id}.json
   apart from run records rather than edited into them.
 - Readers branch on `schema_version`; old run records are never rewritten.
 
-## Record contents (schema_version 2)
+## Record contents (schema_version 3)
 
 | Field | Contents |
 |---|---|
@@ -33,9 +33,11 @@ resolutions/{post_id}.json
 | `news` | `summary` (news_summary.md) and `items` (news.json) |
 | `research` | Raw research response |
 | `stages.forecast`, `stages.revision` | Raw response per forecaster, plus parsed `value` and `repairs` |
-| `stages.consensus` | Raw consensus response, plus parsed `value` and `repairs` |
+| `stages.pool` | The mechanical pool of the revisions (`lib/pooled_forecast.rb`): `value`, the `providers` pooled, and any `excluded` as unparseable, with why (new in v3; `null` when there was no pool) |
+| `stages.consensus` | Raw LLM consensus response, plus parsed `value` and `repairs`. From v3 it is recorded whether or not it was submitted, and is `null` if it failed while the pool was submitted. |
+| `submitted_from` | Which stage `submission` came from: `pool`, or `consensus` when there was no pool (new in v3; before it the consensus was always submitted) |
 | `system_prompts` | `{sha => text}`: every system prompt a recorded response names by `system_prompt_sha` (new in v2) |
-| `mechanical_baseline` | Pooled baseline text shown to consensus |
+| `mechanical_baseline` | Pooled baseline text shown to the revision and consensus prompts: the same pool as `stages.pool` from v3 |
 | `submission` | Payload posted to Metaculus and the comment text |
 
 Raw responses keep `model`, the serving host (`provider`), `usage` (tokens and
@@ -75,6 +77,8 @@ is filled in for reused stages too.
 | `percent_inferred` | A bare number above 1 read as a percentage | `{text}`, plus `option` for multiple choice |
 | `missing_percentiles` | Expected percentiles absent | the missing percentiles |
 | `monotonic_enforced` | Percentile values decreased; each was raised to at least the previous | the values as written |
+| `prefix_stripped` | A percentile value had a prefix such as a currency sign (`$136`) | `{percentile, text}` |
+| `unparsed_value` | A percentile line held no number; the percentile counts as missing | `{percentile, text}` |
 | `probabilities_sum` | Multiple-choice values sum outside 99–101% (recorded only; pooling renormalizes) | `{sum}` |
 
 A `value` of `null` means parsing failed outright; `repairs` then holds
@@ -215,13 +219,15 @@ its resolution. To browse them, build the local analysis site:
 
 `lib/scoring.rb` scores every pipeline stage of a resolved question as if it
 had been submitted: each forecaster's first forecast and revision, the
-mechanical pool of each, the consensus, and the community aggregate when the
+mechanical pool of each, the LLM consensus, what was `submitted` (the pool
+from v3, the consensus before), and the community aggregate when the
 snapshot has it (it usually doesn't: Metaculus hides it from the bot). Scores
 are Metaculus spot baseline scores, so they share units with
 `score_data.spot_baseline_score`; binary and multiple choice also get a Brier
 score. On top of those it reports paired comparisons (revision vs first
-forecast, consensus vs pool), consensus calibration, where numeric outcomes
-fell in the CDF, and whether forecaster disagreement predicts a low score.
+forecast, consensus vs pool: whether the consensus's edits to the pool gain
+score), calibration of the submitted forecast, where numeric outcomes fell in
+its CDF, and whether forecaster disagreement predicts a low score.
 `scores.rb` also reports the parser repair rate per stage and forecaster over
 every submitted run that recorded `repairs` (resolved or not), and the mean
 score of repaired vs clean stage outputs on resolved questions.
@@ -242,7 +248,7 @@ there.
 
 `tournament_retro.rb` uses the same scores. Questions with a
 run record get the record's full data plus their scores, and the questions
-`Scoring.select_for_excerpts` picks (the lowest consensus scores, a forecaster
-beating the consensus by 25+ points, revisions that moved 0.15+) also get the
+`Scoring.select_for_excerpts` picks (the lowest submitted scores, a forecaster
+beating the submitted forecast by 25+ points, revisions that moved 0.15+) also get the
 full research brief and every stage's response. Questions without a record
 fall back to the Metaculus pipeline comment.

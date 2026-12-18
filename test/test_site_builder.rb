@@ -69,6 +69,17 @@ class TestSiteBuilder < Minitest::Test
     assert_equal([1], index['posts'].map { |p| p['post_id'] })
   end
 
+  def test_pool_submission_is_what_the_list_shows
+    run = binary_run('2026-11-01T00:00:00Z', consensus: 0.2)
+    run['submitted_from'] = 'pool'
+    run['stages']['pool'] = { 'value' => 0.3 }
+    put_run(run)
+    rows, post = build
+    assert_in_delta 0.3, rows.first['submitted']
+    assert_in_delta 0.2, rows.first['consensus']
+    assert_equal 'pool', post.call(1)['latest']['submitted_from']
+  end
+
   def test_latest_submitted_run_wins_and_history_is_kept
     put_run(binary_run('2026-11-01T00:00:00Z', consensus: 0.2))
     put_run(binary_run('2026-11-02T00:00:00Z', consensus: 0.4))
@@ -76,6 +87,7 @@ class TestSiteBuilder < Minitest::Test
     rows, post = build
     row = rows.first
     assert_in_delta 0.4, row['consensus']
+    assert_in_delta 0.4, row['submitted'], 1e-9, 'records before schema 3 submitted the consensus'
     assert_equal 3, row['runs']
     assert_equal 1, row['failed_runs']
     assert_equal 'failed', row['latest_status']

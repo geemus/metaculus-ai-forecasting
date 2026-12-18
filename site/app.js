@@ -205,7 +205,7 @@ function renderIndexBody() {
     groupTable('By prompt version', posts, (p) => [p.prompt_version || '(none)']),
     repairTable(posts),
     h('h2', {}, 'Calibration (binary, resolved)'),
-    calibration(posts.filter((p) => p.type === 'binary' && p.resolution_status === 'resolved' && isNum(p.consensus) && p.outcome != null)));
+    calibration(posts.filter((p) => p.type === 'binary' && p.resolution_status === 'resolved' && isNum(p.submitted) && p.outcome != null)));
 }
 
 const sum = (xs) => xs.filter(isNum).reduce((a, b) => a + b, 0);
@@ -217,7 +217,7 @@ function tile(label, value, cls = '') {
 const COLUMNS = [
   { key: 'title', label: 'Question' },
   { key: 'type', label: 'Type' },
-  { key: 'consensus', label: 'Consensus', sortValue: (p) => (p.type === 'binary' ? p.consensus : null) },
+  { key: 'submitted', label: 'Submitted', sortValue: (p) => (p.type === 'binary' ? p.submitted : null) },
   { key: 'resolution_label', label: 'Resolution', sortValue: (p) => p.resolution_status || '' },
   { key: 'spot_peer_score', label: 'Peer', num: true },
   { key: 'spot_baseline_score', label: 'Baseline', num: true },
@@ -253,7 +253,7 @@ function postTable(posts) {
       p.test_question ? [' ', h('span', { class: 'badge' }, 'test')] : null,
       !p.submitted_at ? [' ', statusBadge('failed')] : null),
     h('td', {}, p.type || '–'),
-    h('td', { class: 'mono small' }, valueText(p.type, p.consensus)),
+    h('td', { class: 'mono small' }, valueText(p.type, p.submitted)),
     h('td', {}, p.resolution_status && p.resolution_status !== 'resolved'
       ? statusBadge(p.resolution_status)
       : outcomeText(p.type, p.outcome, p.resolution_label)),
@@ -344,17 +344,17 @@ function groupTable(title, posts, keysOf) {
       h('tbody', {}, rows))));
 }
 
-// Reliability plot: consensus probability binned in tenths vs. observed frequency.
+// Reliability plot: submitted probability binned in tenths vs. observed frequency.
 function calibration(posts) {
   if (!posts.length) return h('p', { class: 'muted' }, 'No resolved binary questions yet.');
   const bins = Array.from({ length: 10 }, () => []);
-  for (const p of posts) bins[Math.min(9, Math.floor(p.consensus * 10))].push(p);
+  for (const p of posts) bins[Math.min(9, Math.floor(p.submitted * 10))].push(p);
   const W = 360; const H = 300; const m = { l: 40, r: 12, t: 10, b: 36 };
   const x = (v) => m.l + v * (W - m.l - m.r);
   const y = (v) => H - m.b - v * (H - m.t - m.b);
   const maxN = Math.max(...bins.map((b) => b.length));
   const ticks = [0, 0.25, 0.5, 0.75, 1];
-  const brier = mean(posts.map((p) => (p.consensus - p.outcome) ** 2));
+  const brier = mean(posts.map((p) => (p.submitted - p.outcome) ** 2));
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Calibration plot', style: 'max-width:420px' },
     ticks.map((t) => [
       s('line', { class: 'gridline', x1: x(t), x2: x(t), y1: y(0), y2: y(1) }),
@@ -363,10 +363,10 @@ function calibration(posts) {
         s('text', { x: x(t), y: H - m.b + 14, 'text-anchor': 'middle' }, `${t * 100}%`),
         s('text', { x: m.l - 6, y: y(t) + 4, 'text-anchor': 'end' }, `${t * 100}%`))]),
     s('line', { x1: x(0), y1: y(0), x2: x(1), y2: y(1), stroke: 'var(--muted)', 'stroke-dasharray': '4 3' }),
-    s('text', { x: x(0.5), y: H - 4, 'text-anchor': 'middle', class: 'axis' }, 'consensus probability'),
+    s('text', { x: x(0.5), y: H - 4, 'text-anchor': 'middle', class: 'axis' }, 'submitted probability'),
     bins.map((b) => {
       if (!b.length) return null;
-      const px = mean(b.map((p) => p.consensus)); const py = mean(b.map((p) => p.outcome));
+      const px = mean(b.map((p) => p.submitted)); const py = mean(b.map((p) => p.outcome));
       return s('circle', { cx: x(px), cy: y(py), r: 3 + 9 * Math.sqrt(b.length / maxN), fill: COLORS[0], 'fill-opacity': 0.7 },
         s('title', {}, `${b.length} questions: mean forecast ${pct(px)}, resolved yes ${pct(py)}`));
     }));
@@ -620,8 +620,8 @@ function movementTable(type, lt) {
 function comparisonTable(type, lt, res) {
   const cons = lt.stages.consensus && lt.stages.consensus.value;
   const rows = [
-    ['Consensus (submitted)', cons],
-    ['Pooled revisions (mechanical baseline)', lt.baseline && lt.baseline.value],
+    [lt.submitted_from === 'pool' ? 'Consensus (not submitted)' : 'Consensus (submitted)', cons],
+    [lt.submitted_from === 'pool' ? 'Pooled revisions (submitted)' : 'Pooled revisions (mechanical baseline)', lt.baseline && lt.baseline.value],
     ['Community at forecast time', lt.community && lt.community.value],
     ['Final forecast on Metaculus', res && res.my_forecast]
   ];

@@ -60,4 +60,35 @@ class TestCommentBuilder < Minitest::Test
                                                                              host: 'DeepSeek')])
     assert_includes out, '<forecaster provider="deepseek" model="deepseek/deepseek-v4-pro" host="DeepSeek" value="23.0%"'
   end
+
+  # ─── pool submission ─────────────────────────────────────────────────────────
+
+  def test_pool_submission_shows_the_pool_and_marks_the_consensus_unsubmitted
+    revisions = [response(:openai, 30), response(:gemini, 60)]
+    pool = PooledForecast.new(binary_question, revisions)
+    out = nil
+    capture_io do
+      out = CommentBuilder.build_pipeline_comment(POST_ID, binary_question, response(:deepseek, 70), revisions, submission: pool)
+    end
+    assert_includes out, '- **Submitted**: mechanical pool of openai, gemini'
+    assert_includes out, '## Consensus Analysis (not submitted)'
+    assert_includes out, "## Final Forecast\n<probability>\n#{(pool.probability * 100).round(1)}%"
+  end
+
+  def test_pool_submission_without_a_consensus
+    revisions = [response(:openai, 30), response(:gemini, 60)]
+    out = nil
+    capture_io do
+      out = CommentBuilder.build_pipeline_comment(POST_ID, binary_question, nil, revisions,
+                                                  submission: PooledForecast.new(binary_question, revisions))
+    end
+    assert_includes out, '_Consensus unavailable._'
+  end
+
+  def test_consensus_submission_keeps_the_plain_heading
+    out = nil
+    capture_io { out = CommentBuilder.build_pipeline_comment(POST_ID, binary_question, response(:deepseek, 70), [response(:openai, 30)]) }
+    assert_includes out, '- **Submitted**: LLM consensus (no mechanical pool)'
+    assert_includes out, "## Consensus Analysis\n"
+  end
 end

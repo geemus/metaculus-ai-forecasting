@@ -13,6 +13,12 @@ require_relative 'run_store'
 # submitted. It is written once after a successful submission and never
 # edited; resolutions and scores are recorded separately once known.
 #
+# `submitted_from` says which stage was submitted: 'pool' (the mechanical
+# pool of the revisions, stages.pool, from schema 3) or 'consensus' (the LLM
+# consensus, which before schema 3 was always submitted). From schema 3 the
+# consensus is recorded even when not submitted, and may be absent if it
+# failed while the pool went in.
+#
 # Raw responses are kept whole (content, model, serving host, usage, cost,
 # prompt_version, and the request that produced them) so later analysis can
 # recompute anything. Each also carries a `value` parsed with the pipeline's
@@ -26,12 +32,12 @@ require_relative 'run_store'
 # Bump SCHEMA_VERSION on any change a reader would need to handle; readers
 # branch on it rather than old records being rewritten.
 module RunRecord
-  SCHEMA_VERSION = 2
+  SCHEMA_VERSION = 3
 
   module_function
 
   def build(post_id:, question:, consensus:, forecasts:, revisions:, # rubocop:disable Metrics/ParameterLists
-            mechanical_baseline: nil, recorded_at: Time.now)
+            pool: nil, submitted_from: 'consensus', mechanical_baseline: nil, recorded_at: Time.now)
     research = cached_json(post_id, 'research.json')
     stage_versions = prompt_versions(research, forecasts, revisions, consensus)
     system_prompts = {}
@@ -47,8 +53,10 @@ module RunRecord
       'stages' => {
         'forecast' => stage(question, forecasts, system_prompts),
         'revision' => stage(question, revisions, system_prompts),
-        'consensus' => response_entry(question, consensus, system_prompts)
+        'pool' => pool && { 'value' => pool.value, 'providers' => pool.providers, 'excluded' => pool.excluded },
+        'consensus' => consensus && response_entry(question, consensus, system_prompts)
       },
+      'submitted_from' => submitted_from,
       'system_prompts' => system_prompts,
       'mechanical_baseline' => mechanical_baseline,
       'submission' => {

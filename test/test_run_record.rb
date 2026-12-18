@@ -67,9 +67,24 @@ class TestRunRecord < Minitest::Test
     Metaculus::Question.new(data: { 'id' => 1, 'question' => { 'id' => 2, 'type' => 'binary', 'title' => 'Will X?' } })
   end
 
-  def build(**)
-    RunRecord.build(post_id: POST_ID, question: binary_question, consensus: binary(:deepseek, 40),
+  def build(consensus: binary(:deepseek, 40), **)
+    RunRecord.build(post_id: POST_ID, question: binary_question, consensus: consensus,
                     forecasts: [binary(:openai, 30)], revisions: [binary(:openai, 35)], **)
+  end
+
+  def test_records_the_pool_and_what_was_submitted
+    revisions = [binary(:openai, 30), binary(:gemini, 60)]
+    pool = PooledForecast.new(binary_question, revisions)
+    record = build(pool: pool, submitted_from: 'pool')
+    assert_equal 3, record['schema_version']
+    assert_equal 'pool', record['submitted_from']
+    assert_in_delta pool.probability, record['stages']['pool']['value']
+    assert_equal %w[openai gemini], record['stages']['pool']['providers']
+  end
+
+  def test_consensus_may_be_absent_when_the_pool_was_submitted
+    record = build(consensus: nil, submitted_from: 'pool')
+    assert_nil record['stages']['consensus']
   end
 
   def test_records_stages_with_parsed_values_and_raw_data

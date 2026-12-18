@@ -41,7 +41,8 @@ directory:
 - `index.html`, `app.js`, `app.css`, copied from `site/`. Plain JavaScript
   with hand-drawn SVG charts: no dependencies, CDN or build step, so it works
   offline.
-- `data/index.json`: one row per post (latest status, consensus, cost,
+- `data/index.json`: one row per post (latest status, consensus, what was
+  submitted (the pool from run record schema 3, else the consensus), cost,
   resolution, Metaculus scores, prompt version).
 - `data/posts/{post_id}.json`: the latest **submitted** run in full, a
   summary of every run (including failures), and the resolution.
@@ -101,7 +102,8 @@ type-aware chart of every forecaster's first forecast → revision, the pooled
 baseline, consensus, community and final forecast, with the resolution
 marked (dots for binary, P5–P95 / P20–P80 / P50 ranges for numeric and
 discrete, stacked bars for multiple choice); tables of each forecaster's
-move and of consensus against the baseline and community; the pipeline
+move and of consensus against the baseline and community, marking which was
+submitted; the pipeline
 (news, research, forecasts, revisions, consensus, submitted comment) with
 each stage's model, serving host, cost, tokens and `prompt_version`,
 expandable to its prompt (system prompt, messages, request parameters, or
@@ -117,8 +119,8 @@ parser repairs (has repairs / no repairs / not recorded); sortable table
 with a Repairs column (repaired stages in the latest run); totals; mean
 Metaculus scores and cost by type, tournament and prompt version; the
 parser repair rate per forecaster and stage (`ruby scores.rb` adds repaired
-vs clean scores); and a calibration plot of the consensus on resolved
-binary questions.
+vs clean scores); and a calibration plot of the submitted forecast on
+resolved binary questions.
 
 Scores are Metaculus's own (`score_data` from the resolution records) for the
 final forecast. Per-stage scores (each forecaster, the pool, the consensus)
