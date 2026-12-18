@@ -2,10 +2,8 @@
 # frozen_string_literal: true
 
 # Stage scores from a local copy of the run store (lib/scoring.rb), with no
-# Metaculus or LLM calls. Sync the bucket first:
-#
-#   aws s3 sync s3://<BUCKET>/runs tmp/run_store/runs
-#   aws s3 sync s3://<BUCKET>/resolutions tmp/run_store/resolutions
+# Metaculus or LLM calls. The store is synced from S3 first when a bucket is
+# known (lib/run_store_sync.rb); --no-sync skips that, --bucket NAME picks one.
 #
 #   ruby scores.rb                        # every scored question
 #   ruby scores.rb --tournament minibench # one tournament
@@ -15,11 +13,25 @@
 
 require 'json'
 require_relative 'lib/run_store_reader'
+require_relative 'lib/run_store_sync'
 require_relative 'lib/scoring'
 
 args = ARGV.dup
 tournament = (i = args.index('--tournament')) && args[i + 1]
 reader = RunStoreReader.new
+sync = if args.include?('--no-sync')
+         false
+       elsif args.include?('--sync')
+         true
+       end
+bucket = (i = args.index('--bucket')) && args[i + 1]
+# With --json, sync output goes to stderr so stdout stays valid JSON.
+if args.include?('--json')
+  real_stdout = $stdout
+  $stdout = $stderr
+end
+RunStoreSync.run(store: reader.store, sync: sync, bucket: bucket)
+$stdout = real_stdout if real_stdout
 
 if args.include?('--check-metaculus')
   # Needs only resolution records: each holds the forecast Metaculus scored

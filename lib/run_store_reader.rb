@@ -8,10 +8,8 @@ require_relative 'run_store'
 # the latest submitted run per post (test questions and failed runs left out)
 # joined to its resolution record.
 #
-# Point it at a local copy of the bucket:
-#
-#   aws s3 sync s3://<BUCKET>/runs tmp/run_store/runs
-#   aws s3 sync s3://<BUCKET>/resolutions tmp/run_store/resolutions
+# Point it at a local copy of the bucket; RunStoreSync.run pulls one
+# (lib/run_store_sync.rb).
 class RunStoreReader
   attr_reader :store, :include_tests
 

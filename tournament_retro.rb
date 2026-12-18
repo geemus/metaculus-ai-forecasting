@@ -1,19 +1,31 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require 'optparse'
+
 require_relative 'lib/script_helpers'
 require_relative 'lib/run_store_reader'
+require_relative 'lib/run_store_sync'
 require_relative 'lib/scoring'
 require_relative 'lib/retro_data'
 
-# Usage: ruby tournament_retro.rb <tournament_id>
+# Usage: ruby tournament_retro.rb [--[no-]sync] [--bucket NAME] <tournament_id>
 #
 # Questions forecast since run records existed are read from a local copy of
 # the run store (RUN_STORE_DIR, default tmp/run_store), which carries every
 # stage's full output; the rest fall back to the Metaculus pipeline comment.
-# Sync the store first: aws s3 sync s3://<BUCKET>/runs tmp/run_store/runs
+# The store is synced from S3 first when a bucket is known (lib/run_store_sync.rb).
+
+options = { sync: nil, bucket: nil }
+OptionParser.new do |opts|
+  opts.banner = 'Usage: ruby tournament_retro.rb [options] <tournament_id>'
+  opts.on('--[no-]sync', 'aws s3 sync the run store first (default: when a bucket is known)') { |v| options[:sync] = v }
+  opts.on('--bucket NAME', 'Bucket to sync from (default: RUN_STORE_BUCKET, then the repo variable via gh)') { |b| options[:bucket] = b }
+end.parse!
 
 tournament_id = ARGV[0] || raise('tournament id argument is required')
+reader = RunStoreReader.new
+RunStoreSync.run(store: reader.store, sync: options[:sync], bucket: options[:bucket])
 
 questions = Metaculus.list_closed_tournament_posts(
   tournament_id, forecaster_id: ENV.fetch('METACULUS_BOT_ID', nil), statuses: %w[resolved], with_cp: true
@@ -32,7 +44,6 @@ Formatador.display_line(unresolved_report) if unresolved_report
 
 # Deterministic scores for every question with a run record, scored against
 # the resolution in the live post (same shape as a resolution record).
-reader = RunStoreReader.new
 runs = questions.to_h { |q| [q.post_id, reader.latest_run(q.post_id)] }.compact
 question_scores = questions.to_h do |q|
   run = runs[q.post_id]
