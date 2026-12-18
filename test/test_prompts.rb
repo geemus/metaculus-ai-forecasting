@@ -75,9 +75,24 @@ class TestPrompts < Minitest::Test
 
   def test_forecast_prompt_includes_feasibility_check
     @research_output = 'research summary'
-    prompt = prompt_with_type(nil, build_question(type: 'binary'), SHARED_FORECAST_PROMPT_TEMPLATE)
+    q = build_question(type: 'numeric', scaling: { 'range_min' => 0, 'range_max' => 100 })
+    prompt = prompt_with_type(nil, q, SHARED_FORECAST_PROMPT_TEMPLATE)
     assert_includes prompt, 'Hard Bounds Check'
     assert_includes prompt, '<feasibility_check>'
+  end
+
+  # 0–100% is a binary question's only bound, and every binary forecast
+  # answered the check with a trivial SATISFIED, so it is left out.
+  def test_binary_prompts_skip_feasibility_check
+    @research_output = 'research summary'
+    @revised_forecasts = []
+    @mechanical_baseline = nil
+    q = build_question(type: 'binary')
+    [prompt_with_type(nil, q, SHARED_FORECAST_PROMPT_TEMPLATE),
+     consensus_prompt_with_type(nil, q, FORECAST_CONSENSUS_PROMPT_TEMPLATE)].each do |prompt|
+      refute_includes prompt, 'Hard Bounds Check'
+      refute_includes prompt, '<feasibility_check>'
+    end
   end
 
   def test_consensus_prompt_includes_feasibility_check
@@ -106,9 +121,12 @@ class TestPrompts < Minitest::Test
     assert_includes NUMERIC_FORECAST_PROMPT, 'recent movement and its cadence'
   end
 
-  def test_numeric_prompt_requires_direction_matched_catalyst
-    assert_includes NUMERIC_FORECAST_PROMPT, 'dated catalyst'
-    assert_includes NUMERIC_FORECAST_PROMPT, 'pull your P50 back toward the baseline'
+  # Medians sat above the outcome in most numeric questions: P50 moves only
+  # with the series' own signed drift, and scenarios go in the tails.
+  def test_numeric_prompt_moves_median_only_by_signed_drift
+    assert_includes NUMERIC_FORECAST_PROMPT, "Move P50 off the baseline only by the drift the series' own dated observations show"
+    assert_includes NUMERIC_FORECAST_PROMPT, 'a declining series extrapolates down'
+    assert_includes NUMERIC_FORECAST_PROMPT, 'belongs in the tail on its side, weighted by its probability, not in the median'
   end
 
   # A hard percentage here would be anchored on and would collapse the
@@ -124,7 +142,7 @@ class TestPrompts < Minitest::Test
     q = build_question(type: 'numeric', scaling: { 'range_min' => 0, 'range_max' => 100 })
     prompt = prompt_with_type(nil, q, SHARED_FORECAST_PROMPT_TEMPLATE)
     assert_includes prompt, 'latest observed value'
-    assert_includes prompt, 'dated catalyst'
+    assert_includes prompt, 'not in the median'
   end
 
   def test_consensus_prompt_carries_numeric_baseline_guidance
@@ -134,38 +152,17 @@ class TestPrompts < Minitest::Test
     q = build_question(type: 'numeric', scaling: { 'range_min' => 0, 'range_max' => 100 })
     prompt = consensus_prompt_with_type(nil, q, FORECAST_CONSENSUS_PROMPT_TEMPLATE)
     assert_includes prompt, 'latest observed value'
-    assert_includes prompt, 'dated catalyst'
+    assert_includes prompt, 'not in the median'
   end
 
   # ─── multiple-choice favorite-bias check ───────────────────────────────────
 
   MC_OPTIONS = %w[A B C].freeze
 
-  def test_multiple_choice_prompt_asks_what_would_make_favorite_lose
+  def test_multiple_choice_prompt_asks_how_the_favorite_loses
     prompt = multiple_choice_forecast_prompt(build_question(type: 'multiple_choice', options: MC_OPTIONS))
-    assert_includes prompt, 'What would make the favorite lose?'
-    assert_includes prompt, 'Name the favorite'
-  end
-
-  def test_multiple_choice_prompt_requires_reference_class_favorite_loss_rate
-    prompt = multiple_choice_forecast_prompt(build_question(type: 'multiple_choice', options: MC_OPTIONS))
-    assert_includes prompt, 'reference-class favorite-loss rate as a number'
-    assert_includes prompt, 'how often does the leader in this kind of field lose'
-  end
-
-  # The departure must be evidence-gated against the reference class, not left
-  # as free-floating confidence in today's leader.
-  def test_multiple_choice_prompt_gates_departure_on_named_evidence
-    prompt = multiple_choice_forecast_prompt(build_question(type: 'multiple_choice', options: MC_OPTIONS))
-    assert_includes prompt, 'only for named, current evidence'
-    assert_includes prompt, 'move the probability toward the reference-class rate'
-  end
-
-  def test_multiple_choice_prompt_flags_volatile_domains
-    prompt = multiple_choice_forecast_prompt(build_question(type: 'multiple_choice', options: MC_OPTIONS))
-    assert_includes prompt, 'Volatile fields'
-    assert_includes prompt, 'sports'
-    assert_includes prompt, 'leaderboards'
+    assert_includes prompt, 'Name the favorite and one dated path by which it loses'
+    assert_includes prompt, 'how often leaders in this kind of field lose over a similar horizon'
   end
 
   # Same rationale as the numeric prompt: a fixed percentage cap gets anchored
@@ -181,7 +178,7 @@ class TestPrompts < Minitest::Test
     @research_output = 'research summary'
     q = build_question(type: 'multiple_choice', options: MC_OPTIONS)
     prompt = prompt_with_type(nil, q, SHARED_FORECAST_PROMPT_TEMPLATE)
-    assert_includes prompt, 'What would make the favorite lose?'
+    assert_includes prompt, 'Name the favorite and one dated path by which it loses'
   end
 
   def test_consensus_prompt_carries_multiple_choice_favorite_check
@@ -190,7 +187,7 @@ class TestPrompts < Minitest::Test
     @mechanical_baseline = nil
     q = build_question(type: 'multiple_choice', options: MC_OPTIONS)
     prompt = consensus_prompt_with_type(nil, q, FORECAST_CONSENSUS_PROMPT_TEMPLATE)
-    assert_includes prompt, 'What would make the favorite lose?'
+    assert_includes prompt, 'Name the favorite and one dated path by which it loses'
   end
 
   # ─── binary base rate vs status quo ────────────────────────────────────────
@@ -200,26 +197,14 @@ class TestPrompts < Minitest::Test
     assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'never, by itself, a reason to forecast below it'
   end
 
-  # ─── confidence rating: defined and evidence-gated at emission ─────────────
+  # ─── no confidence rating ──────────────────────────────────────────────────
 
-  def test_superforecaster_prompt_defines_confidence_as_calibrated_certainty
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'calibrated certainty that the forecast you have stated is the right one'
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'not a restatement of your probability'
-  end
-
-  def test_superforecaster_prompt_gates_confidence_bands_on_evidence
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'at least two independent confirming sources'
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'one credible, dated source supports the forecast'
-  end
-
-  def test_superforecaster_prompt_defines_source_independence
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'distinct originators'
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'one source, not two'
-  end
-
-  def test_superforecaster_prompt_requires_listing_confidence_sources
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, '<confidence_evidence>'
-    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'Independent originators:'
+  # Stated confidence stayed in a narrow band whatever the outcome (MiniBench:
+  # 65-89, correlation 0.14 with score), so it was dropped.
+  def test_forecasters_are_not_asked_for_a_confidence_rating
+    [SUPERFORECASTER_SYSTEM_PROMPT, CONSENSUS_SYSTEM_PROMPT, File.read('./lib/prompt_templates/forecast_delphi.erb')].each do |prompt|
+      refute_match(/confidence/i, prompt)
+    end
   end
 
   # ─── announced-action questions ────────────────────────────────────────────
@@ -232,6 +217,8 @@ class TestPrompts < Minitest::Test
     assert_includes prompt, 'It cuts both ways'
     assert_includes prompt, 'the remaining time carries the whole chance of completion'
     assert_includes prompt, 'a causal story for why this time is different'
+    assert_includes prompt, 'A constructed or practitioner proxy does not replace that record'
+    assert_includes prompt, 'Stated intent to delay is intent too, not a locked schedule'
   end
 
   def test_research_prompt_requests_actor_track_record_and_elapsed_window
@@ -430,7 +417,7 @@ class TestPrompts < Minitest::Test
        BINARY_FORECAST_PROMPT NUMERIC_FORECAST_PROMPT multiple_choice_forecast_prompt].each do |name|
       assert_includes bundle, name
     end
-    assert_includes bundle, 'What would make the favorite lose?'
+    assert_includes bundle, 'Name the favorite and one dated path by which it loses'
   end
 
   # The parser warning is stated once, in FORMAT_REINFORCEMENT, which is
@@ -486,10 +473,7 @@ class TestPrompts < Minitest::Test
   # ─── empirical corrections are labelled as such ────────────────────────────
 
   def test_empirical_corrections_are_labelled
-    mc = multiple_choice_forecast_prompt(build_question(type: 'multiple_choice', options: MC_OPTIONS))
-    assert_includes mc, 'an empirical correction from tournament feedback'
-    assert_includes mc, "lower the favorite's probability"
-    refute_includes mc, "widen the favorite's probability"
+    assert_includes NUMERIC_FORECAST_PROMPT, 'an empirical correction from tournament feedback'
     assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'an empirical correction from tournament feedback'
   end
 

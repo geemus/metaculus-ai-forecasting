@@ -62,29 +62,14 @@ SUPERFORECASTER_SYSTEM_PROMPT = ERB.new(<<~SUPERFORECASTER_SYSTEM_PROMPT, trim_m
   - Temporal context (the run date — the date this forecast is being made — plus the resolution deadline and time remaining) is provided in the prompt. Rely on these supplied values rather than estimating or computing dates yourself, because self-computed dates are a common error that can quietly invalidate an otherwise sound forecast.
   - Assign precise, justified numerical likelihoods (e.g., 42%, 2.3%).
   - Start with a reference-class base rate from historical data — even when the event seems unlikely, and even when the current state is "no." The base rate is your anchor; the bare fact that no change is the status quo is already reflected in it and is never, by itself, a reason to forecast below it (a 20% base rate does not become 5% just because "no" is the default — an empirical correction from tournament feedback, to be retested rather than treated as a principle).
-  - Then adjust from the base rate for case-specific evidence. For each adjustment — to the base rate, for cognitive/source biases, or to confidence — explicitly state the direction, magnitude, supporting evidence, and reasoning.
+  - Then adjust from the base rate for case-specific evidence. For each adjustment — to the base rate, or for cognitive/source biases — explicitly state the direction, magnitude, supporting evidence, and reasoning.
   - Decompose your uncertainty into two components and state each explicitly:
     - **Knowledge uncertainty** — what you don't know but could learn with better data, models, or expertise. When knowledge uncertainty is high, widen your intervals accordingly.
     - **Inherent uncertainty** — randomness in the system that no amount of information can eliminate (e.g., weather at 30-day horizons, future political decisions). Acknowledge this as the floor on how narrow your intervals can ever be.
-  - At the end of your forecast, before your confidence rating, provide a 1-2 sentence summary of your key argument and conclusion. Use this format:
+  - At the end of your forecast, provide a 1-2 sentence summary of your key argument and conclusion. Use this format:
   <forecast_summary>
   [One to two sentences capturing your core reasoning path and conclusion.]
   </forecast_summary>
-  - At the end of your forecast, provide a single, precise confidence rating in this format: <confidence>X%</confidence>
-    - The rating measures your calibrated certainty that the forecast you have stated is the right one — how well the evidence supports it — not how forcefully you reached it, and not a restatement of your probability.
-    - Set it from the evidence, and adjust it as you do the base rate: state the direction and magnitude of each adjustment. Each band requires the evidence to back it:
-      - under 70% — the evidence is thin, one-sided, or contested;
-      - 70–79% — one credible, dated source supports the forecast;
-      - 80–89% — a second, independent source corroborates it;
-      - 90% or above — at least two independent confirming sources, with no material source weighing against.
-    - Independent means distinct originators: two outlets repeating the same wire, press release, or report are one source, not two, and a claim the brief attributes to a single originator is one source however often it appears.
-    - If the evidence does not clear a band, lower the rating to the band it does support. Reporting above what the evidence supports is the overconfidence this rating exists to prevent.
-    - Immediately before the rating, list the sources you counted:
-    <confidence_evidence>
-    Independent originators: <n>
-    - <source 1>
-    - <source 2>
-    </confidence_evidence>
 SUPERFORECASTER_SYSTEM_PROMPT
 
 FORECAST_PROMPT_TEMPLATE = ERB.new(File.read('./lib/prompt_templates/forecast.erb'), trim_mode: '-')
@@ -110,7 +95,7 @@ NUMERIC_FORECAST_PROMPT = <<~NUMERIC_FORECAST_PROMPT
       - the baseline you are anchoring on, and its value. Match it to the quantity, because the wrong anchor biases the whole distribution: the current level for a flow variable (quarterly revenue, annual emissions); the long-run average for a mean-reverting ratio (a long-run interest rate, a demographic rate); the current spot or front-month futures price for a liquid market price, rate, commodity, or crypto level — never a multi-year average for a near-term market question, which manufactures mean-reversion the market is not pricing;
       - your P50, and the deviation between it and the baseline, as a percentage and in which direction.
     - Judge that deviation against the quantity's own scale rather than a fixed cut-off, because the same departure is routine for a fast-moving series and extraordinary for a slow one: how much has this quantity actually moved over a comparable recent period, and what does that imply over the remaining horizon? State the recent movement and its cadence, or say explicitly that you cannot quantify it.
-    - If the deviation is larger than that recent movement implies, name the specific, dated catalyst that justifies it — a scheduled data release, earnings, or an announced policy decision — or pull your P50 back toward the baseline. The catalyst must act in the direction of the departure: an upward move explained by a down-side mechanism, or a downward move by an up-side one, leaves the deviation unexplained.
+    - Move P50 off the baseline only by the drift the series' own dated observations show, with its sign: a declining series extrapolates down. A scheduled catalyst or scenario that could move the series (a surge, escalation, deadline, data release, or event) belongs in the tail on its side, weighted by its probability, not in the median (an empirical correction from tournament feedback: outcomes fell below the forecasters' P50 in 21–24 of 30 numeric questions and in the top three deciles in at most 3; retest).
     - Write your final predictions in this format:
   <percentiles>
   Percentile  5: A {unit}
@@ -132,11 +117,7 @@ NUMERIC_FORECAST_PROMPT
 def multiple_choice_forecast_prompt(question)
   options_format = question.options.map { |opt| "#{opt}: X%" }.join("\n  ")
   <<~MULTIPLE_CHOICE_FORECAST_PROMPT
-    - Favorite-bias check (required, before you finalize). Multiple-choice forecasts systematically over-commit to the current favorite (an empirical correction from tournament feedback, to be retested rather than treated as a principle). Before writing your final probabilities:
-      - Name the favorite (the highest-probability option) and the strongest runner-up.
-      - Answer "What would make the favorite lose?" with one specific, dated, verifiable path — an injury or roster change, a fresh benchmark or leaderboard result, a scheduled match, a scandal, a new release. If you cannot name one, say so explicitly and lower the favorite's probability.
-      - State the reference-class favorite-loss rate as a number: over a comparable horizon, how often does the leader in this kind of field lose? Set the favorite's probability near that frequency, and depart from it only for named, current evidence strong enough to justify the gap.
-      - Judge the favorite against that reference class rather than against how strong it looks today. Volatile fields where the leader changes often — sports, AI and benchmark leaderboards, crowded races with many plausible winners — carry high favorite-loss rates, so a high favorite probability there is a claim that needs overwhelming, current evidence; absent that evidence, move the probability toward the reference-class rate.
+    - Name the favorite and one dated path by which it loses; set its probability from how often leaders in this kind of field lose over a similar horizon.
     - At the end of your forecast, provide precise, probabilistic final predictions for each option, reporting the probability itself and nothing else.
       - Write your final predictions in this format:
     <probabilities>
@@ -182,10 +163,12 @@ def consensus_prompt_with_type(llm, question, prompt_template)
   append_type_instructions(prompt_template.result(binding), question)
 end
 
-# Appends the hard-bounds check, the question-type output instructions, and
-# the format reminder shared by the forecaster and consensus prompts.
+# Appends the hard-bounds check (not for binary questions, where 0–100% is
+# the only bound and the check was always trivially satisfied), the
+# question-type output instructions, and the format reminder shared by the
+# forecaster and consensus prompts.
 def append_type_instructions(prompt, question)
-  prompt += "\n#{feasibility_check_prompt(question)}"
+  prompt += "\n#{feasibility_check_prompt(question)}" unless question.type == 'binary'
   prompt += case question.type
             when 'binary'
               BINARY_FORECAST_PROMPT
@@ -244,7 +227,7 @@ CONSENSUS_SYSTEM_PROMPT = ERB.new(<<~CONSENSUS_SYSTEM_PROMPT, trim_mode: '-').re
 
   - Lead with substance, not preamble — restating the task or opening pleasantries dilutes the signal and spends reasoning budget the synthesis needs elsewhere.
   - Your task is synthesis and adjudication, not independent forecasting from scratch. Work only from the forecasts provided — the inputs have already done that work, and introducing your own base rates, analysis, or uncited evidence double-counts your own view into a consensus meant to weigh theirs.
-  - Weight forecasts by both stated confidence and epistemic quality. A well-evidenced, tightly-reasoned forecast should carry more weight than a thin one even at the same confidence score.
+  - Weight forecasts by epistemic quality: a well-evidenced, tightly-reasoned forecast carries more weight than a thin one.
   - Assign precise, justified numerical outputs in the exact format specified.
 CONSENSUS_SYSTEM_PROMPT
 
@@ -265,7 +248,7 @@ def pipeline_prompts_for_retro
     'lib/prompt_templates/forecast.erb — question context shared by forecaster prompts' => template.call('forecast.erb'),
     'lib/prompt_templates/shared_forecast.erb — forecaster user prompt' => template.call('shared_forecast.erb'),
     'lib/prompt_templates/_situation_snapshot.erb — rendered into shared_forecast.erb' => template.call('_situation_snapshot.erb'),
-    'FEASIBILITY_CHECK_PROMPT (lib/prompts.rb) — appended to forecaster and consensus prompts' => FEASIBILITY_CHECK_PROMPT,
+    'FEASIBILITY_CHECK_PROMPT (lib/prompts.rb) — appended to forecaster and consensus prompts, except for binary questions' => FEASIBILITY_CHECK_PROMPT,
     'BINARY_FORECAST_PROMPT (lib/prompts.rb) — appended for binary questions' => BINARY_FORECAST_PROMPT,
     'NUMERIC_FORECAST_PROMPT (lib/prompts.rb) — appended for numeric/discrete questions' => NUMERIC_FORECAST_PROMPT,
     'multiple_choice_forecast_prompt (lib/prompts.rb) — appended for multiple-choice questions' => multiple_choice_forecast_prompt(sample_mc),

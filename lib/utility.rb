@@ -3,6 +3,8 @@
 require 'fileutils'
 require 'formatador'
 
+require_relative 'pooled_forecast'
+
 Thread.current[:formatador] = Formatador.new
 Thread.current[:formatador].instance_variable_set(:@indent, 0)
 
@@ -86,31 +88,25 @@ def sorted_median(sorted_values)
   ((sorted_values[mid.floor] + sorted_values[mid.ceil]) / 2.0).round(3)
 end
 
+# The mechanical pool of the forecasts (PooledForecast) as text for the
+# revision and consensus prompts and the record, or nil when there is none.
 def mechanical_baseline(question, forecasts)
+  pool = PooledForecast.build(question, forecasts)
+  return nil unless pool
+
+  a = Aggregation.extremization_factor
+  excluded = pool.excluded.empty? ? '' : "\n  (left out, unparseable: #{pool.excluded.keys.join(', ')})"
   case question.type
   when 'binary'
-    pooled = Aggregation.pool_binary(forecasts.map(&:probability))
-    a = Aggregation.extremization_factor
-    if a == 1
-      "Log-odds mean: #{(pooled * 100).round(1)}%"
-    else
-      "Log-odds pool (extremization a=#{a}): #{(pooled * 100).round(1)}%"
-    end
+    label = a == 1 ? 'Log-odds mean' : "Log-odds pool (extremization a=#{a})"
+    "#{label}: #{(pool.probability * 100).round(1)}%#{excluded}"
   when 'multiple_choice'
-    pooled = Aggregation.pool_multiple_choice(forecasts.map(&:probabilities))
-    lines = pooled.map { |k, v| "  #{k}: #{(v * 100).round(1)}%" }
-    a = Aggregation.extremization_factor
-    if a == 1
-      "Softmax-of-log mean:\n#{lines.join("\n")}"
-    else
-      "Softmax-of-log pool (extremization a=#{a}):\n#{lines.join("\n")}"
-    end
+    label = a == 1 ? 'Softmax-of-log mean' : "Softmax-of-log pool (extremization a=#{a})"
+    lines = pool.probabilities.map { |k, v| "  #{k}: #{(v * 100).round(1)}%" }
+    "#{label}:\n#{lines.join("\n")}#{excluded}"
   when 'numeric', 'discrete'
-    keys = forecasts.first.percentiles.keys.sort
-    arrays = forecasts.map { |f| keys.map { |k| f.percentiles[k] } }
-    pooled = Aggregation.pool_numeric(arrays)
-    lines = keys.zip(pooled).map { |k, v| "  Percentile #{k.to_s.rjust(2)}: #{v.round(3)}" }
-    "Quantile average:\n#{lines.join("\n")}"
+    lines = pool.percentiles.map { |k, v| "  Percentile #{k.to_s.rjust(2)}: #{v.round(3)}" }
+    "Quantile average:\n#{lines.join("\n")}#{excluded}"
   end
 rescue StandardError => e
   warn "WARNING: failed to build mechanical baseline: #{e.message}"

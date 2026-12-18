@@ -108,6 +108,7 @@ module SiteBuilder
       'submitted_at' => latest&.fetch('recorded_at', nil),
       'prompt_version' => latest&.fetch('prompt_version', nil),
       'consensus' => detail&.dig('stages', 'consensus', 'value'),
+      'submitted' => latest && submitted_value(latest),
       'baseline' => detail&.dig('baseline', 'value'),
       'community' => detail&.dig('community', 'value'),
       'cost' => detail&.fetch('cost', nil),
@@ -118,6 +119,12 @@ module SiteBuilder
       'spot_peer_score' => resolution&.dig('score_data', 'spot_peer_score'),
       'spot_baseline_score' => resolution&.dig('score_data', 'spot_baseline_score')
     }
+  end
+
+  # The value that was submitted: the pool from run record schema 3, else the
+  # consensus (stages.<submitted_from>.value).
+  def submitted_value(record)
+    record.dig('stages', record['submitted_from'] || 'consensus', 'value')
   end
 
   # Tournament slugs from the post's projects, for posts not yet resolved.
@@ -224,6 +231,7 @@ module SiteBuilder
       'baseline' => baseline(question, revisions, record['mechanical_baseline']),
       'community' => community(question, q),
       'submission' => record['submission'],
+      'submitted_from' => record['submitted_from'] || 'consensus',
       'cost' => run_cost(record)
     }
   end

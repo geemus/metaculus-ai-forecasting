@@ -75,7 +75,6 @@ module RetroData
     attrs['host'] = revised.host if revised.host
     attrs['value'] = CommentBuilder.format_forecast_value(question, revised)
     attrs['pre_revision'] = original ? CommentBuilder.format_forecast_value(question, original) : 'N/A'
-    attrs['confidence'] = revised.extracted_content('confidence') || 'N/A'
     if scores
       attrs['score'] = format_score(scores.dig('stages', 'revision', provider, 'score'))
       attrs['pre_revision_score'] = format_score(scores.dig('stages', 'forecast', provider, 'score'))
@@ -86,7 +85,7 @@ module RetroData
 
   def scores_element(scores)
     stages = scores['stages']
-    attrs = %w[consensus pool pool_original community].filter_map do |name|
+    attrs = %w[submitted consensus pool pool_original community].filter_map do |name|
       score = stages.dig(name, 'score')
       %(#{name}="#{format_score(score)}") if score
     end

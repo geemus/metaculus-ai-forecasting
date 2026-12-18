@@ -186,4 +186,31 @@ class TestContinuousCdf < Minitest::Test
       assert cdf.each_cons(2).all? { |a, b| b > a }, "open_lower=#{open_lower} open_upper=#{open_upper}: not increasing"
     end
   end
+
+  # ─── tied percentiles ───────────────────────────────────────────────────────
+
+  # Tied percentiles state a point mass. 46835: P5-P25 at 692 on a 650-1150
+  # grid, outcome 692; the inversion kept only P25, so the 24% was smeared
+  # across 650-692 and the bucket holding 692 got a sliver of it.
+  def test_tied_percentiles_put_their_mass_in_the_tied_bucket
+    q = build_question(range_min: 650, range_max: 1150, open_lower: true, open_upper: true)
+    tied = { 5 => 692.0, 10 => 692.0, 20 => 692.0, 25 => 692.0, 30 => 760.0, 40 => 780.0, 50 => 800.0,
+             60 => 825.0, 70 => 850.0, 75 => 862.0, 80 => 875.0, 90 => 910.0, 95 => 935.0 }
+    cdf = q.continuous_cdf(tied)
+    bucket = ((692 - 650) / 2.5).floor # the grid interval holding 692
+    mass = cdf[bucket + 1] - cdf[bucket]
+    # Centred on 692, the ramp splits the 24% between this bucket and the
+    # next, so a value on a grid edge still keeps half; before, it got ~0.014.
+    assert_operator mass, :>, 0.1, "mass at 692: #{mass}"
+    assert cdf.each_cons(2).all? { |a, b| b > a }, 'not increasing'
+  end
+
+  # Adjacent ties spread toward each other and must not meet and tie again.
+  def test_adjacent_ties_stay_distinct
+    q = build_question(range_min: 0, range_max: 100, size: 11)
+    percentiles = { 5 => 10.0, 10 => 10.0, 20 => 11.0, 25 => 11.0, 50 => 50.0, 95 => 90.0 }
+    cdf = q.continuous_cdf(percentiles)
+    assert_equal 11, cdf.size
+    assert cdf.each_cons(2).all? { |a, b| b > a }, 'not increasing'
+  end
 end

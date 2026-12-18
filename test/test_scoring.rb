@@ -98,10 +98,33 @@ end
 class TestScoringQuestions < Minitest::Test
   include ScoringFixtures
 
+  # From schema 3 the pool is submitted: `submitted` scores it, `consensus`
+  # scores the unsubmitted LLM output, and `pool` reads the recorded pool.
+  def test_pool_submission_scores_consensus_from_its_own_output
+    run = binary_run.merge('submitted_from' => 'pool')
+    run['stages'] = run['stages'].merge('pool' => { 'value' => 0.5 })
+    run['submission'] = { 'forecast' => [{ 'probability_yes' => 0.5 }] }
+    s = Scoring.question_scores(run, resolution(1, 'binary', 'yes'))
+    assert_in_delta 100 * (1 + Math.log2(0.5)), s['stages']['submitted']['score']
+    assert_in_delta 100 * (1 + Math.log2(0.5)), s['stages']['pool']['score']
+    assert_in_delta 100 * (1 + Math.log2(0.40)), s['stages']['consensus']['score']
+    assert_equal 'pool', s['submitted_from']
+  end
+
+  def test_pool_submission_without_a_consensus_still_scores
+    run = binary_run.merge('submitted_from' => 'pool')
+    run['stages'] = run['stages'].merge('consensus' => nil)
+    s = Scoring.question_scores(run, resolution(1, 'binary', 'yes'))
+    assert_nil s['stages']['consensus']
+    assert s['stages']['submitted']['score']
+  end
+
   def test_binary_question_scores_every_stage
     s = Scoring.question_scores(binary_run, resolution(1, 'binary', 'yes', spot_baseline_score: -25.0))
     stages = s['stages']
-    assert_in_delta 100 * (1 + Math.log2(0.42)), stages['consensus']['score'], 1e-9, 'scores the submitted payload'
+    assert_in_delta 100 * (1 + Math.log2(0.42)), stages['submitted']['score'], 1e-9, 'scores the submitted payload'
+    assert_in_delta 100 * (1 + Math.log2(0.40)), stages['consensus']['score'], 1e-9, "scores the consensus's own output"
+    assert_equal 'consensus', s['submitted_from'], 'records before schema 3 submitted the consensus'
     assert_in_delta 100 * (1 + Math.log2(0.30)), stages['forecast']['openai']['score']
     assert_in_delta 100 * (1 + Math.log2(0.55)), stages['revision']['gemini']['score']
     pool = Aggregation.pool_binary([0.35, 0.55])
@@ -227,7 +250,7 @@ class TestScoringExcerptSelection < Minitest::Test
   def score(post_id, consensus, revision: {}, moves: {})
     {
       'post_id' => post_id,
-      'stages' => { 'consensus' => { 'score' => consensus },
+      'stages' => { 'submitted' => { 'score' => consensus },
                     'revision' => revision.transform_values { |v| { 'score' => v } } },
       'revision_moves' => moves
     }
@@ -240,8 +263,8 @@ class TestScoringExcerptSelection < Minitest::Test
     ]
     picked = Scoring.select_for_excerpts(scores, worst: 1)
     assert_equal [1, 2, 3], picked.keys
-    assert_match(/among the 1 lowest consensus scores \(-80\)/, picked[1].first)
-    assert_match(/overrode openai \(it scored 40 higher\)/, picked[2].first)
+    assert_match(/among the 1 lowest submitted scores \(-80\)/, picked[1].first)
+    assert_match(/submitted forecast overrode openai \(it scored 40 higher\)/, picked[2].first)
     assert_match(/gemini moved 0.30/, picked[3].first)
   end
 

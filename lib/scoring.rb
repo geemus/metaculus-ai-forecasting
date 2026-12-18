@@ -16,7 +16,10 @@ require_relative 'resolution_record'
 #
 # Each stage's forecast is scored as if it had been submitted: numeric
 # percentiles go through Question#continuous_cdf, the same transform the
-# pipeline submits with.
+# pipeline submits with. `submitted` scores the payload Metaculus received
+# (the pool from run record schema 3, the LLM consensus before); `consensus`
+# scores the LLM consensus's own output whether or not it was submitted, so
+# `consensus vs pool` measures whether its edits to the pool gain score.
 module Scoring
   # Metaculus accepts probabilities in [0.001, 0.999].
   MIN_PROBABILITY = 0.001
@@ -124,20 +127,25 @@ module Scoring
 
     originals = stage_values(question, stages['forecast'])
     revisions = stage_values(question, stages['revision'])
-    consensus = normalize(question, submitted_value(question, run)) ||
-                normalize(question, stages.dig('consensus', 'value'))
+    consensus = normalize(question, stages.dig('consensus', 'value'))
+    submitted = normalize(question, submitted_value(question, run))
+    # Before schema 3 the consensus was always what was submitted.
+    consensus ||= submitted if run['submitted_from'].nil?
+    submitted ||= consensus if run['submitted_from'].nil?
     community = community_value(question)
 
     entry = ->(value) { score_entry(question, value, outcome) }
     scored = {
       'forecast' => originals.transform_values(&entry),
       'revision' => revisions.transform_values(&entry),
-      'pool' => entry.call(pool(question, stages['revision'], run['mechanical_baseline'])),
+      'pool' => entry.call(stages.dig('pool', 'value')&.then { |v| normalize(question, v) } ||
+                           pool(question, stages['revision'], run['mechanical_baseline'])),
       'pool_original' => entry.call(pool(question, stages['forecast'], run['mechanical_baseline'])),
       'consensus' => entry.call(consensus),
+      'submitted' => entry.call(submitted),
       'community' => community && entry.call(community)
     }
-    return nil unless scored.dig('consensus', 'score')
+    return nil unless scored.dig('submitted', 'score')
 
     {
       'post_id' => run['post_id'],
@@ -145,6 +153,7 @@ module Scoring
       'type' => question.type,
       'options' => question.options,
       'prompt_version' => run['prompt_version'],
+      'submitted_from' => run['submitted_from'] || 'consensus',
       'tournaments' => resolution['tournaments'],
       'resolution' => outcome,
       'stages' => scored,
@@ -210,7 +219,8 @@ module Scoring
     pairs += [
       ['consensus vs pool', %w[consensus], %w[pool]],
       ['pool vs pool_original', %w[pool], %w[pool_original]],
-      ['consensus vs community', %w[consensus], %w[community]]
+      ['consensus vs community', %w[consensus], %w[community]],
+      ['submitted vs community', %w[submitted], %w[community]]
     ]
     pairs += providers.map { |p| ["consensus vs revision:#{p}", %w[consensus], %W[revision #{p}]] }
     pairs.to_h do |label, a_path, b_path|
@@ -223,11 +233,11 @@ module Scoring
     end
   end
 
-  # Reliability bins for the consensus: binary P(yes), and every multiple
-  # choice option as its own event.
+  # Reliability bins for the submitted forecast: binary P(yes), and every
+  # multiple choice option as its own event.
   def calibration(scores)
     events = scores.flat_map do |s|
-      entry = s['stages']['consensus']
+      entry = s['stages']['submitted']
       case s['type']
       when 'binary' then [[entry['p_yes'], s['resolution'].to_s.downcase == 'yes' ? 1 : 0]]
       when 'multiple_choice'
@@ -247,20 +257,20 @@ module Scoring
     end
   end
 
-  # Deciles of where numeric/discrete outcomes fell in the consensus CDF. A
+  # Deciles of where numeric/discrete outcomes fell in the submitted CDF. A
   # calibrated forecaster fills them evenly; mass at both ends means too narrow.
   def pit_histogram(scores)
-    pits = scores.filter_map { |s| s['stages'].dig('consensus', 'pit') }
+    pits = scores.filter_map { |s| s['stages'].dig('submitted', 'pit') }
     counts = Array.new(10, 0)
     pits.each { |p| counts[[(p * 10).floor, 9].min] += 1 }
     { 'n' => pits.length, 'deciles' => counts }
   end
 
-  # Does forecaster disagreement (after revision) predict a low consensus
+  # Does forecaster disagreement (after revision) predict a low submitted
   # score? Per type, since score scales differ.
   def disagreement(scores)
     scores.group_by { |s| s['type'] }.transform_values do |group|
-      rows = group.filter_map { |s| [s['disagreement'], s['stages']['consensus']['score']] if s['disagreement'] }
+      rows = group.filter_map { |s| [s['disagreement'], s['stages']['submitted']['score']] if s['disagreement'] }
       next { 'n' => rows.length } if rows.length < 2
 
       sorted = rows.sort_by(&:first)
@@ -274,11 +284,12 @@ module Scoring
     end
   end
 
-  # Our consensus score against Metaculus's spot_baseline_score for the same
-  # question: a check that scores here match the platform's.
+  # Our score for the submitted forecast against Metaculus's
+  # spot_baseline_score for the same question: a check that scores here match
+  # the platform's.
   def metaculus_check(scores)
     diffs = scores.filter_map do |s|
-      ours = s['stages'].dig('consensus', 'score')
+      ours = s['stages'].dig('submitted', 'score')
       theirs = s.dig('metaculus', 'spot_baseline_score')
       (ours - theirs).abs if ours && theirs
     end
@@ -293,27 +304,28 @@ module Scoring
   MAX_EXCERPTS = 10
 
   # { post_id => [reasons] } for the questions whose full reasoning the retro
-  # should see: the worst consensus scores, a forecaster beating the consensus
-  # by OVERRIDE_MARGIN or more, and revisions that moved LARGE_MOVE or more.
+  # should see: the worst submitted scores, a forecaster beating the submitted
+  # forecast by OVERRIDE_MARGIN or more, and revisions that moved LARGE_MOVE
+  # or more.
   # Worst misses come first; at most limit questions.
   def select_for_excerpts(scores, worst: WORST_MISSES, override_margin: OVERRIDE_MARGIN,
                           large_move: LARGE_MOVE, limit: MAX_EXCERPTS)
     scores = scores.compact
     reasons = Hash.new { |h, k| h[k] = [] }
 
-    scores.sort_by { |s| s['stages']['consensus']['score'] }.first(worst).each do |s|
-      reasons[s['post_id']] << format('among the %<w>d lowest consensus scores (%<s>.0f)', w: worst, s: s['stages']['consensus']['score'])
+    scores.sort_by { |s| s['stages']['submitted']['score'] }.first(worst).each do |s|
+      reasons[s['post_id']] << format('among the %<w>d lowest submitted scores (%<s>.0f)', w: worst, s: s['stages']['submitted']['score'])
     end
 
     overrides = scores.filter_map do |s|
       best = s['stages']['revision'].select { |_, e| e && e['score'] }.max_by { |_, e| e['score'] }
       next unless best
 
-      margin = best[1]['score'] - s['stages']['consensus']['score']
+      margin = best[1]['score'] - s['stages']['submitted']['score']
       [s, best[0], margin] if margin >= override_margin
     end
     overrides.sort_by { |_, _, margin| -margin }.each do |s, provider, margin|
-      reasons[s['post_id']] << format('consensus overrode %<p>s (it scored %<m>.0f higher)', p: provider, m: margin)
+      reasons[s['post_id']] << format('the submitted forecast overrode %<p>s (it scored %<m>.0f higher)', p: provider, m: margin)
     end
 
     moves = scores.flat_map do |s|
@@ -430,7 +442,7 @@ module Scoring
       lines << format('%<l>s | %<n>d | %<d>+.1f | %<w>d | %<x>d', l: label, n: stats['n'], d: stats['mean'], w: stats['wins'], x: stats['losses'])
     end
 
-    lines << '' << '### Calibration of the consensus (binary P(yes); multiple choice options as events)' << ''
+    lines << '' << '### Calibration of the submitted forecast (binary P(yes); multiple choice options as events)' << ''
     lines << 'bin | n | mean forecast | observed'
     summary['calibration'].each do |row|
       lines << format('%<b>s | %<n>d | %<f>.2f | %<o>.2f', b: row['bin'], n: row['n'], f: row['mean_forecast'], o: row['observed'])
@@ -444,11 +456,11 @@ module Scoring
 
     pit = summary['pit']
     if pit['n'].positive?
-      lines << '' << '### Where numeric/discrete outcomes fell in the consensus CDF (deciles)' << ''
+      lines << '' << '### Where numeric/discrete outcomes fell in the submitted CDF (deciles)' << ''
       lines << "#{pit['deciles'].join(' ')} (n=#{pit['n']}; even = calibrated, heavy ends = too narrow, heavy middle = too wide)"
     end
 
-    lines << '' << '### Does forecaster disagreement predict a low consensus score?' << ''
+    lines << '' << '### Does forecaster disagreement predict a low submitted score?' << ''
     summary['disagreement'].sort.each do |type, stats|
       lines << if stats['correlation']
                  format('%<t>s: n=%<n>d, correlation %<r>+.2f; mean score %<lo>.1f at low disagreement vs %<hi>.1f at high',
@@ -585,12 +597,12 @@ module Scoring
     stages = score['stages']
     labels = stages['forecast'].map { |p, e| ["forecast:#{p}", e] } +
              stages['revision'].map { |p, e| ["revision:#{p}", e] }
-    labels += %w[pool_original pool consensus community].map { |name| [name, stages[name]] }
+    labels += %w[pool_original pool consensus submitted community].map { |name| [name, stages[name]] }
     labels.select { |_, entry| entry }
   end
 
   def stage_order(label)
-    %w[forecast revision pool_original pool consensus community].index(label.split(':').first) || 99
+    %w[forecast revision pool_original pool consensus submitted community].index(label.split(':').first) || 99
   end
 
   def community_note(summary)

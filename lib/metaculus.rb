@@ -309,6 +309,8 @@ class Metaculus
         data[100.0] = upper_bound
       end
 
+      data = spread_ties(data, x_values)
+
       # normalize percentiles
       normalized_percentiles = {}
       data.each do |key, value|
@@ -673,6 +675,42 @@ class Metaculus
     end
 
     private
+
+    # Tied percentiles state a point mass: the CDF jumps at that value from
+    # the lowest tied percentile to the highest. continuous_cdf inverts
+    # percentile => value into value => percentile, so a tie used to keep
+    # only its last percentile and the mass was smeared linearly back to the
+    # previous point (46835: P5-P25 at 692 and outcome 692 scored 48, where
+    # the pool, whose average broke the tie, scored 187). Each tie becomes a
+    # ramp one grid step wide centred on the value, so the mass lands in that
+    # value's bucket. Middle percentiles of a tie lie on the ramp and are
+    # dropped. A ramp never reaches a third of the way to a neighbouring
+    # value, so two spread ties can't meet and tie again.
+    def spread_ties(data, grid)
+      groups = data.group_by { |_, value| value }
+      return data if groups.each_value.all? { |pairs| pairs.size == 1 }
+
+      values = groups.keys.sort
+      values.each_with_index.with_object({}) do |(value, i), spread|
+        keys = groups[value].map(&:first).sort
+        if keys.size == 1
+          spread[keys.first] = value
+          next
+        end
+
+        half = grid_step(grid, value) / 2.0
+        half = [half, (value - values[i - 1]) / 3.0].min if i.positive?
+        half = [half, (values[i + 1] - value) / 3.0].min if i < values.size - 1
+        spread[keys.first] = value - half
+        spread[keys.last] = value + half
+      end
+    end
+
+    # Width of the grid interval containing value (the nearest one outside it).
+    def grid_step(grid, value)
+      i = (grid.bsearch_index { |x| x >= value } || (grid.size - 1)).clamp(1, grid.size - 1)
+      grid[i] - grid[i - 1]
+    end
 
     def cdf_xaxis
       @cdf_xaxis ||= scaling['continuous_range']

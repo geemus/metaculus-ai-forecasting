@@ -78,11 +78,11 @@ class TestRetroData < Minitest::Test
     run = binary_run
     tags = RetroData.record_tags(run, scored(run, resolution(1, 'binary', 'yes')))
     assert_includes tags, '<research_summary>Base rate is low.</research_summary>'
-    assert_match(%r{<forecaster provider="openai" model="m/x" host="Host" value="35.0%" pre_revision="30.0%" confidence="medium" score="-?\d+" pre_revision_score="-?\d+">}, tags)
+    assert_match(%r{<forecaster provider="openai" model="m/x" host="Host" value="35.0%" pre_revision="30.0%" score="-?\d+" pre_revision_score="-?\d+">}, tags)
     assert_includes tags, 'Because.'
     assert_match(%r{<consensus_analysis>reasoning</consensus_analysis>}, tags)
     assert_match(%r{<final_forecast>40%</final_forecast>}, tags)
-    assert_match(%r{<stage_scores consensus="-?\d+" pool="-?\d+" pool_original="-?\d+"/>}, tags)
+    assert_match(%r{<stage_scores submitted="-?\d+" consensus="-?\d+" pool="-?\d+" pool_original="-?\d+"/>}, tags)
     assert_includes tags, '<prompt_version research="v1" forecast="v1" revision="v1" consensus="v1">v1</prompt_version>'
   end
 

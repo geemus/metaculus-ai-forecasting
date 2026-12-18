@@ -283,4 +283,44 @@ class ResponseHelpersTest < Minitest::Test
     assert_equal({ 'model' => 'm', 'temperature' => 0.5 }, r.data['request'])
     assert_equal 'be good', JSON.parse(r.to_json)['system_prompt'], 'travels with the cached JSON'
   end
+
+  # ─── percentile values with a prefix or no number ──────────────────────────
+
+  def percentiles_response(value_for)
+    lines = ResponseHelpers::EXPECTED_PERCENTILE_KEYS.map { |k| "Percentile #{k}: #{value_for.call(k)}" }
+    Response.new(:openai, json: { 'choices' => [{ 'message' => { 'content' => "<percentiles>\n#{lines.join("\n")}\n</percentiles>" } }] }.to_json)
+  end
+
+  # 46849: "$136" was read as 0.
+  def test_percentiles_strip_a_currency_prefix
+    r = percentiles_response(->(k) { "$#{100 + k}" })
+    assert_in_delta 150.0, r.percentiles[50]
+    assert_equal 'prefix_stripped', r.repairs.first['kind']
+  end
+
+  def test_percentiles_ignore_a_trailing_unit_and_read_a_unicode_minus
+    r = percentiles_response(->(k) { k == 5 ? '−3.5' : "#{k}%" })
+    assert_in_delta 50.0, r.percentiles[50]
+    assert_in_delta(-3.5, r.percentiles[5])
+    assert_empty r.repairs
+  end
+
+  def test_percentile_without_a_number_reads_as_missing_not_zero
+    r = percentiles_response(->(k) { k == 50 ? 'unknown' : k.to_s })
+    capture_io { r.percentiles }
+    refute r.percentiles.key?(50)
+    assert_equal(%w[unparsed_value missing_percentiles], r.repairs.map { |x| x['kind'] })
+  end
+
+  # 47108: the response quoted `<percentiles>` in prose, so the extracted
+  # block swept in prose lines; "2. **Slightly..." must not become percentile 2.
+  def test_percentiles_skip_prose_swept_into_the_block
+    lines = ResponseHelpers::EXPECTED_PERCENTILE_KEYS.map { |k| "Percentile #{k}: #{k}" }
+    content = "I used the `<percentiles>` format.\n2. **Slightly compressed P95**: Given...\nVerdict: satisfied\n" \
+              "<percentiles>\n#{lines.join("\n")}\n</percentiles>"
+    r = Response.new(:gemini, json: { 'choices' => [{ 'message' => { 'content' => content } }] }.to_json)
+    assert_equal ResponseHelpers::EXPECTED_PERCENTILE_KEYS, r.percentiles.keys.sort
+    assert_in_delta 50.0, r.percentiles[50]
+    assert_empty r.repairs
+  end
 end

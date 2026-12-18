@@ -22,11 +22,15 @@ module ResponseHelpers
         line = line.strip
         next if line.empty?
 
-        key, value = line.split(': ', 2)
-        key = key.split('Percentile ', 2).last
-        value = value.split(' ', 2).first
-        value.gsub!(',', '')
-        percentiles[key.to_i] = value.to_f
+        # Only "Percentile 50: 136" (or "50: 136") lines: a block can sweep
+        # in prose when the response also quotes the tag (47108), and a
+        # stray "2. ..." line must not be read as percentile 2.
+        match = line.match(/\A(?:Percentile\s+)?(\d+)\s*:\s*(\S*)/i)
+        next unless match
+
+        key = match[1].to_i
+        number = parse_percentile_value(match[2], key)
+        percentiles[key] = number if number
       end
 
       missing = EXPECTED_PERCENTILE_KEYS - percentiles.keys
@@ -152,6 +156,24 @@ module ResponseHelpers
   end
 
   private
+
+  # Leading number of a percentile value, after thousands separators and any
+  # prefix such as a currency or approximation sign ("$136", "~1,200"): a
+  # unit after the number ("55%", "136USD") is ignored. Nil, with a repair,
+  # when there is no number, so the key reads as missing rather than as 0
+  # (46849: "$136" parsed as 0 and dragged the pool's median down by 134).
+  def parse_percentile_value(text, key)
+    cleaned = text.delete(',').tr('−', '-')
+    stripped = cleaned.sub(/\A[^\d+\-.]+/, '')
+    number = stripped[/\A[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/i]
+    if number.nil?
+      warn "WARNING: no number in percentile #{key}: #{text.inspect}"
+      add_repair('unparsed_value', { 'percentile' => key, 'text' => text })
+      return nil
+    end
+    add_repair('prefix_stripped', { 'percentile' => key, 'text' => text }) if stripped != cleaned
+    number.to_f
+  end
 
   def add_repair(kind, detail)
     repairs << { 'kind' => kind, 'detail' => detail }
