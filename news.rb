@@ -62,15 +62,18 @@ filters_json = cache(post_id, 'news_filters.json') do
   )
   filters = llm.eval({ role: 'user', content: filter_prompt })
   puts filters.content
-  categories = filters.extracted_content('categories').split(', ')
+  query = filters.extracted_content('query')
+  raise 'response has no search query' if query.to_s.empty?
+
+  categories = filters.extracted_content('categories').to_s.split(', ')
   categories.select! { |category| CATEGORIES.include?(category) } # ignore category hallucinations
-  {
-    categories: categories,
-    query: filters.extracted_content('query')
-  }.to_json
+  { categories: categories, query: query }.to_json
 rescue StandardError => e
-  puts e
-  puts filters.data
+  # A refused or unparseable response must not stop the forecast: search for
+  # the question title across all categories instead.
+  Formatador.display_line "\n[yellow]# News: filters unavailable, searching by question title(#{post_id}): #{e.message}[/]"
+  puts filters&.data
+  { categories: [], query: question.title }.to_json
 end
 filters = JSON.parse(filters_json)
 query_display = filters['query'] || '(none)'
@@ -157,7 +160,13 @@ news_summary = cache(post_id, 'outputs/news_summary.md') do
             'and include developments that cut against the apparent trend as well as those that support it.'
   )
   summary_prompt = <<~PROMPT
-    Summarize these news articles into a brief roundup. The articles come in two blocks:
+    Summarize these news articles into a brief roundup for this forecast question:
+
+    <question>
+    #{question.title}
+    </question>
+
+    The articles come in two blocks:
     developments from the last 48 hours, and background coverage. Include:
     - First, what the last-48-hours block reports that bears on the question — or state plainly that it has no recent coverage
     - Article count and date range for the background block
@@ -180,5 +189,10 @@ news_summary = cache(post_id, 'outputs/news_summary.md') do
   Formatador.display "[blue]Search query: \"#{query}\" | Categories: #{cats}[/]\n" if (query && !query.empty?) || (cats && !cats.empty?)
 
   summary_text
+rescue StandardError => e
+  # The summary only feeds the pipeline comment and run record; the comment
+  # says no summary is available when it is blank.
+  Formatador.display_line "\n[yellow]# News: summary unavailable(#{post_id}): #{e.message}[/]"
+  ''
 end
 puts news_summary
