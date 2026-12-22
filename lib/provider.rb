@@ -34,18 +34,21 @@ module Provider
     def new(provider_symbol, **args)
       raise ArgumentError, "Unknown provider: #{provider_symbol}" unless PROVIDERS.include?(provider_symbol)
 
+      # Every provider uses an OpenRouter ~*-latest alias so it tracks the
+      # frontier without code changes; the resolved model is recorded per
+      # forecaster in the pipeline comment (see CommentBuilder).
       case provider_symbol
       when :anthropic
-        args[:model] ||= 'anthropic/claude-opus-5.6'
+        args[:model] ||= '~anthropic/claude-opus-latest'
       when :deepseek
-        args[:model] ||= 'deepseek/deepseek-v4-pro-0813'
-        # This model's levels are low, high and max. DeepSeek's API maps the
+        args[:model] ||= '~deepseek/deepseek-pro-latest'
+        # A new release may have no host that passes DEEPSEEK_ROUTING yet,
+        # which fails the request (404), so fall back to a known-good version.
+        args[:fallback_models] ||= ['deepseek/deepseek-v4-pro-0813']
+        # V4 Pro's levels are low, high and max. DeepSeek's API maps the
         # medium default to high, but other hosts may not, so ask for high.
         args[:reasoning] ||= { effort: 'high' }
         args[:routing] ||= DEEPSEEK_ROUTING
-      # Forecasters use OpenRouter's ~*-latest aliases so the ensemble tracks
-      # the frontier without code changes; the resolved model is recorded per
-      # forecaster in the pipeline comment (see CommentBuilder).
       when :gemini
         args[:model] ||= '~google/gemini-pro-latest'
       when :openai
