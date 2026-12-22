@@ -57,7 +57,7 @@ cache(post_id, 'research.json') do
     ]
 
     agent_params = {
-      model: 'anthropic/claude-opus-5-5',
+      model: 'anthropic/claude-opus-5-6',
       max_output_tokens: 64_000,
       max_steps: 15,
       prompt_cache_key: 'high',
@@ -155,7 +155,7 @@ cache(post_id, 'research.json') do
         'completion_tokens' => response.dig('usage', 'output_tokens') || 0,
         'total_tokens' => response.dig('usage', 'total_tokens') || 0
       },
-      'model' => response['model'] || 'anthropic/claude-opus-5-5'
+      'model' => response['model'] || 'anthropic/claude-opus-5-6'
     }
     openai_compatible.merge!(PromptVersion.stamp)
     openai_compatible.merge!(ResponseHelpers.request_fields(
