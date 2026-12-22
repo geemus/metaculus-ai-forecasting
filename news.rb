@@ -44,19 +44,20 @@ filter_prompt = ERB.new(<<~FILTER_PROMPT_TEMPLATE, trim_mode: '-').result(bindin
 
   Prefer queries about empirical developments, expert assessments, and real-world data over speculative opinion pieces or AI-generated predictions.
 
-  Before responding, show your reasoning inside `<<<<<< think` / `>>>>>>` tags:
+  Before responding, consider:
   - What are the 2-3 strongest arguments on each side of this question?
   - What types of recent news would update your assessment in either direction?
-  - Then synthesize a search query that covers both sides evenly.
+
+  Then write a search query that covers both sides evenly.
 
   Provide the search query as a comma-separated keyword list inside `<query>...</query>` tags.
   Provide up to 3 relevant categories from [#{CATEGORIES.join(', ')}] inside `<categories>...</categories>` tags.
 FILTER_PROMPT_TEMPLATE
 
-Formatador.display "\n[bold][green]# News: Generating Filters[anthropic/claude-haiku-4-5](#{post_id})…[/] "
+Formatador.display "\n[bold][green]# News: Generating Filters[anthropic/claude-haiku-5.5](#{post_id})…[/] "
 filters_json = cache(post_id, 'news_filters.json') do
   llm = OpenRouter.new(
-    model: 'anthropic/claude-haiku-4.5',
+    model: 'anthropic/claude-haiku-5.5',
     system: ''
   )
   filters = llm.eval({ role: 'user', content: filter_prompt })
@@ -151,7 +152,7 @@ puts news_md
 Formatador.display "\n[bold][green]# News: Summarizing(#{post_id})…[/] "
 news_summary = cache(post_id, 'outputs/news_summary.md') do
   llm = OpenRouter.new(
-    model: 'anthropic/claude-haiku-4.5',
+    model: 'anthropic/claude-haiku-5.5',
     system: 'You are a research assistant summarizing news for a forecasting pipeline. Be concise and factual, ' \
             'and include developments that cut against the apparent trend as well as those that support it.'
   )
