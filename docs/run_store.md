@@ -57,7 +57,7 @@ revisions, consensus) then has:
 |---|---|
 | `system_prompt_sha` | SHA-256 (hex) of the system prompt, or of the Agent API `instructions` for research. The text is in the record's `system_prompts` under this key. |
 | `messages` | The non-system messages exactly as sent. Forecasts and consensus: one user message. Revisions: the forecast prompt, the forecaster's own first answer (assistant), then the Delphi prompt. Research: the Agent API `input` items. |
-| `request` | Request parameters: `model` as requested (it may be a `~*-latest` alias; the response's `model` is what served it), `temperature`, `reasoning`, `routing` (OpenRouter provider routing, when set); for research `api: "perplexity_agent"`, `max_steps`, `max_output_tokens`, `tools` and the like. |
+| `request` | Request parameters: `model` as requested (it may be a `~*-latest` alias; the response's `model` is what served it), `fallback_models` (tried in order if `model` can't be served, when set), `temperature`, `reasoning`, `routing` (OpenRouter provider routing, when set); for research `api: "perplexity_agent"`, `max_steps`, `max_output_tokens`, `tools` and the like. |
 
 The cached response also holds the system prompt text itself; `RunRecord`
 moves it into `system_prompts` after checking it hashes to

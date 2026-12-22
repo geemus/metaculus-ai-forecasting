@@ -4,16 +4,18 @@ require './lib/response'
 
 # OpenRouter chat-completions client; serves every provider (see Provider).
 class OpenRouter
-  attr_accessor :model, :reasoning, :routing, :system, :temperature
+  attr_accessor :fallback_models, :model, :reasoning, :routing, :system, :temperature
 
   def initialize( # rubocop:disable Metrics/ParameterLists
     model:, api_key: ENV.fetch('OPEN_ROUTER_API_KEY', nil),
+    fallback_models: nil,
     reasoning: { effort: 'medium' },
     routing: nil,
     system: SUPERFORECASTER_SYSTEM_PROMPT,
     temperature: 0.1
   )
     @api_key = api_key
+    @fallback_models = fallback_models
     @model = model
     @reasoning = reasoning
     @routing = routing
@@ -47,7 +49,7 @@ class OpenRouter
   # Request parameters kept with the response (the model as requested, which
   # may be a ~*-latest alias; the response's own `model` is what served it).
   def request_params
-    { model: model, temperature: temperature, reasoning: reasoning, routing: routing }
+    { model: model, fallback_models: fallback_models, temperature: temperature, reasoning: reasoning, routing: routing }
   end
 
   def request_body(messages)
@@ -66,6 +68,8 @@ class OpenRouter
     }
     # https://openrouter.ai/docs/guides/routing/provider-selection
     body[:provider] = routing if routing
+    # Tried in order when `model` fails or no host passes the routing filters.
+    body[:models] = fallback_models if fallback_models
     body
   end
 
