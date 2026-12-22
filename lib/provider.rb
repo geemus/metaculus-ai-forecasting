@@ -37,7 +37,7 @@ module Provider
 
       case provider_symbol
       when :anthropic
-        args[:model] ||= 'anthropic/claude-opus-5.5'
+        args[:model] ||= 'anthropic/claude-opus-5.6'
       when :deepseek
         args[:model] ||= 'deepseek/deepseek-v4-pro'
         args[:routing] ||= DEEPSEEK_ROUTING

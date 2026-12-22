@@ -121,6 +121,15 @@ class TestRunRecord < Minitest::Test
     assert_in_delta 500.0, record.dig('stages', 'consensus', 'value', '50')
   end
 
+  def test_news_items_keep_the_search_apart_from_the_articles
+    search = { 'query' => 'q', 'categories' => [], 'model' => 'm', 'fallback' => true }
+    news = { 'latest' => [{ 'eng_title' => 'A' }], 'archive' => [], 'search' => search }
+    File.write(cache_path(POST_ID, 'news.json'), news.to_json)
+    items = build.dig('news', 'items')
+    assert_equal search, items['search']
+    assert_equal [{ 'eng_title' => 'A' }], AskNews.articles(items)
+  end
+
   def test_includes_cached_news_research_and_submission
     File.write(cache_path(POST_ID, 'outputs/news_summary.md'), 'news summary')
     File.write(cache_path(POST_ID, 'research.json'), { 'choices' => [] }.to_json)

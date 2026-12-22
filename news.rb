@@ -26,6 +26,8 @@ CATEGORIES = %w[
   World
 ].freeze
 
+NEWS_MODEL = 'anthropic/claude-haiku-5.5'
+
 filter_prompt = ERB.new(<<~FILTER_PROMPT_TEMPLATE, trim_mode: '-').result(binding)
   You are an expert researcher preparing to research this forecast question:
 
@@ -44,32 +46,36 @@ filter_prompt = ERB.new(<<~FILTER_PROMPT_TEMPLATE, trim_mode: '-').result(bindin
 
   Prefer queries about empirical developments, expert assessments, and real-world data over speculative opinion pieces or AI-generated predictions.
 
-  Before responding, show your reasoning inside `<<<<<< think` / `>>>>>>` tags:
+  Before responding, consider:
   - What are the 2-3 strongest arguments on each side of this question?
   - What types of recent news would update your assessment in either direction?
-  - Then synthesize a search query that covers both sides evenly.
+
+  Then write a search query that covers both sides evenly.
 
   Provide the search query as a comma-separated keyword list inside `<query>...</query>` tags.
   Provide up to 3 relevant categories from [#{CATEGORIES.join(', ')}] inside `<categories>...</categories>` tags.
 FILTER_PROMPT_TEMPLATE
 
-Formatador.display "\n[bold][green]# News: Generating Filters[anthropic/claude-haiku-4-5](#{post_id})…[/] "
+Formatador.display "\n[bold][green]# News: Generating Filters[#{NEWS_MODEL}](#{post_id})…[/] "
 filters_json = cache(post_id, 'news_filters.json') do
   llm = OpenRouter.new(
-    model: 'anthropic/claude-haiku-4.5',
+    model: NEWS_MODEL,
     system: ''
   )
   filters = llm.eval({ role: 'user', content: filter_prompt })
   puts filters.content
-  categories = filters.extracted_content('categories').split(', ')
+  query = filters.extracted_content('query')
+  raise 'response has no search query' if query.to_s.empty?
+
+  categories = filters.extracted_content('categories').to_s.split(', ')
   categories.select! { |category| CATEGORIES.include?(category) } # ignore category hallucinations
-  {
-    categories: categories,
-    query: filters.extracted_content('query')
-  }.to_json
+  { categories: categories, query: query, model: NEWS_MODEL, fallback: false }.to_json
 rescue StandardError => e
-  puts e
-  puts filters.data
+  # A refused or unparseable response must not stop the forecast: search for
+  # the question title across all categories instead.
+  Formatador.display_line "\n[yellow]# News: filters unavailable, searching by question title(#{post_id}): #{e.message}[/]"
+  puts filters&.data
+  { categories: [], query: question.title, model: NEWS_MODEL, fallback: true }.to_json
 end
 filters = JSON.parse(filters_json)
 query_display = filters['query'] || '(none)'
@@ -82,7 +88,9 @@ news_path = cache_path(post_id, 'news.json')
 news = if File.exist?(news_path)
          JSON.parse(File.read(news_path))
        else
-         AskNews.new.search_news(filters)
+         # Saved with the articles, and so in the run record, to let later
+         # analysis compare news models and count fallback searches.
+         AskNews.new.search_news(filters.slice('categories', 'query'))&.merge('search' => filters)
        end
 
 # On AskNews failure, write no news artifacts so the next run retries the
@@ -151,12 +159,18 @@ puts news_md
 Formatador.display "\n[bold][green]# News: Summarizing(#{post_id})…[/] "
 news_summary = cache(post_id, 'outputs/news_summary.md') do
   llm = OpenRouter.new(
-    model: 'anthropic/claude-haiku-4.5',
+    model: NEWS_MODEL,
     system: 'You are a research assistant summarizing news for a forecasting pipeline. Be concise and factual, ' \
             'and include developments that cut against the apparent trend as well as those that support it.'
   )
   summary_prompt = <<~PROMPT
-    Summarize these news articles into a brief roundup. The articles come in two blocks:
+    Summarize these news articles into a brief roundup for this forecast question:
+
+    <question>
+    #{question.title}
+    </question>
+
+    The articles come in two blocks:
     developments from the last 48 hours, and background coverage. Include:
     - First, what the last-48-hours block reports that bears on the question — or state plainly that it has no recent coverage
     - Article count and date range for the background block
@@ -179,5 +193,10 @@ news_summary = cache(post_id, 'outputs/news_summary.md') do
   Formatador.display "[blue]Search query: \"#{query}\" | Categories: #{cats}[/]\n" if (query && !query.empty?) || (cats && !cats.empty?)
 
   summary_text
+rescue StandardError => e
+  # The summary only feeds the pipeline comment and run record; the comment
+  # says no summary is available when it is blank.
+  Formatador.display_line "\n[yellow]# News: summary unavailable(#{post_id}): #{e.message}[/]"
+  ''
 end
 puts news_summary
