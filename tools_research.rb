@@ -26,7 +26,7 @@ cache(post_id, 'research.json') do
     # fetch_url). Eliminates the OpenRouter→Perplexity Chat Completions
     # double-hop: the Agent API runs all tools internally and returns the
     # final research report in a single request.
-    # Heavy runs (Claude Opus 5 + high reasoning + 15 steps + three tools)
+    # Heavy runs (Claude Opus + high reasoning + 15 steps + three tools)
     # can outlast Perplexity's synchronous request window, which aborts the
     # connection mid-run (HTTP 499 "client_disconnected" / ECONNRESET). To
     # survive long runs we submit in background mode and poll the run

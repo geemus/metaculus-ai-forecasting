@@ -11,8 +11,13 @@ class TestProvider < Minitest::Test
 
   def test_deepseek_defaults_to_pinned_routing
     llm = Provider.new(:deepseek)
-    assert_equal 'deepseek/deepseek-v4-pro', llm.model
+    assert_equal 'deepseek/deepseek-v4-pro-0813', llm.model
     assert_equal Provider::DEEPSEEK_ROUTING, llm.routing
+  end
+
+  def test_only_deepseek_defaults_to_high_reasoning_effort
+    efforts = Provider::PROVIDERS.to_h { |provider| [provider, Provider.new(provider).reasoning[:effort]] }
+    assert_equal({ anthropic: 'medium', deepseek: 'high', gemini: 'medium', openai: 'medium' }, efforts)
   end
 
   def test_only_deepseek_sends_provider_routing
