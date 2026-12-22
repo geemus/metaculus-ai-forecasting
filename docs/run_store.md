@@ -30,7 +30,7 @@ resolutions/{post_id}.json
 | `recorded_at`, `run` | When, and which CI run and commit |
 | `prompt_versions`, `prompt_version` | The version each stage (research, forecast, revision, consensus) actually ran under, and the one they share or `mixed`. Stages are cached per post and reused, so they can predate the commit in `run`. |
 | `question` | Full Metaculus post at forecast time, including the community aggregate |
-| `news` | `summary` (news_summary.md) and `items` (news.json) |
+| `news` | `summary` (news_summary.md) and `items` (news.json): the `latest` and `archive` articles, and `search`, the `query` and `categories` searched, the `model` asked for them, and `fallback`, true when its answer was unusable and the question title was searched instead (`search` is absent from older records) |
 | `research` | Raw research response |
 | `stages.forecast`, `stages.revision` | Raw response per forecaster, plus parsed `value` and `repairs` |
 | `stages.pool` | The mechanical pool of the revisions (`lib/pooled_forecast.rb`): `value`, the `providers` pooled, and any `excluded` as unparseable, with why (new in v3; `null` when there was no pool) |
