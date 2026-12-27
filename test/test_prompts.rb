@@ -121,12 +121,13 @@ class TestPrompts < Minitest::Test
     assert_includes NUMERIC_FORECAST_PROMPT, 'recent movement and its cadence'
   end
 
-  # Medians sat above the outcome in most numeric questions: P50 moves only
-  # with the series' own signed drift, and scenarios go in the tails.
-  def test_numeric_prompt_moves_median_only_by_signed_drift
-    assert_includes NUMERIC_FORECAST_PROMPT, "Move P50 off the baseline only by the drift the series' own dated observations show"
+  # P50 moves with the series' own signed drift and with scheduled changes that
+  # will probably happen; only less likely events are confined to the tails.
+  def test_numeric_prompt_moves_median_by_signed_drift_and_likely_scheduled_changes
+    assert_includes NUMERIC_FORECAST_PROMPT, "Move P50 off the baseline by the drift the series' own dated observations show"
     assert_includes NUMERIC_FORECAST_PROMPT, 'a declining series extrapolates down'
-    assert_includes NUMERIC_FORECAST_PROMPT, 'belongs in the tail on its side, weighted by its probability, not in the median'
+    assert_includes NUMERIC_FORECAST_PROMPT, 'any scheduled change more likely than not to take effect before resolution'
+    assert_includes NUMERIC_FORECAST_PROMPT, 'A less likely event belongs in the tail on its side, weighted by its probability'
   end
 
   # A hard percentage here would be anchored on and would collapse the
@@ -142,7 +143,7 @@ class TestPrompts < Minitest::Test
     q = build_question(type: 'numeric', scaling: { 'range_min' => 0, 'range_max' => 100 })
     prompt = prompt_with_type(nil, q, SHARED_FORECAST_PROMPT_TEMPLATE)
     assert_includes prompt, 'latest observed value'
-    assert_includes prompt, 'not in the median'
+    assert_includes prompt, 'more likely than not to take effect before resolution'
   end
 
   def test_consensus_prompt_carries_numeric_baseline_guidance
@@ -152,7 +153,7 @@ class TestPrompts < Minitest::Test
     q = build_question(type: 'numeric', scaling: { 'range_min' => 0, 'range_max' => 100 })
     prompt = consensus_prompt_with_type(nil, q, FORECAST_CONSENSUS_PROMPT_TEMPLATE)
     assert_includes prompt, 'latest observed value'
-    assert_includes prompt, 'not in the median'
+    assert_includes prompt, 'more likely than not to take effect before resolution'
   end
 
   # ─── multiple-choice favorite-bias check ───────────────────────────────────
@@ -197,6 +198,13 @@ class TestPrompts < Minitest::Test
     assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'never, by itself, a reason to forecast below it'
   end
 
+  # Forecasts fell well below measured rates by subtracting one risk several
+  # times and by treating a probabilistic outlook as certain.
+  def test_superforecaster_prompt_adjusts_once_per_cause
+    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'Adjust once per underlying cause'
+    assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'A probabilistic outlook enters as a weighted average'
+  end
+
   # ─── no confidence rating ──────────────────────────────────────────────────
 
   # Stated confidence stayed in a narrow band whatever the outcome (MiniBench:
@@ -234,7 +242,7 @@ class TestPrompts < Minitest::Test
     @research_output = 'research summary'
     prompt = prompt_with_type(nil, build_question(type: 'binary'), SHARED_FORECAST_PROMPT_TEMPLATE)
     assert_includes prompt, 'Express that "no change" prior as a number'
-    assert_includes prompt, 'moving below it requires the same named, case-specific evidence as moving above it'
+    assert_includes prompt, 'That frequency is your base rate.'
   end
 
   # The base rate is requested once, in decomposition step 1; the snapshot asks
@@ -473,7 +481,7 @@ class TestPrompts < Minitest::Test
   # ─── empirical corrections are labelled as such ────────────────────────────
 
   def test_empirical_corrections_are_labelled
-    assert_includes NUMERIC_FORECAST_PROMPT, 'an empirical correction from tournament feedback'
+    assert_includes File.read('./lib/prompt_templates/shared_forecast.erb'), 'an empirical correction from tournament feedback'
     assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'an empirical correction from tournament feedback'
   end
 
