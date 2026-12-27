@@ -481,6 +481,7 @@ class TestPrompts < Minitest::Test
   # ─── empirical corrections are labelled as such ────────────────────────────
 
   def test_empirical_corrections_are_labelled
+    assert_includes NUMERIC_FORECAST_PROMPT, 'an empirical correction from tournament feedback'
     assert_includes File.read('./lib/prompt_templates/shared_forecast.erb'), 'an empirical correction from tournament feedback'
     assert_includes SUPERFORECASTER_SYSTEM_PROMPT, 'an empirical correction from tournament feedback'
   end
