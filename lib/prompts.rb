@@ -16,14 +16,11 @@ RESEARCHER_SYSTEM_PROMPT = ERB.new(<<~RESEARCHER_SYSTEM_PROMPT, trim_mode: '-').
 
   # Guidance
   - Lead with substance, not preamble — restating the task or opening pleasantries dilutes the signal and spends reasoning budget the brief needs elsewhere.
-  - Prioritize clarity and conciseness.
-  - The superforecaster will provide questions they intend to forecast on.
-  - Follow the four-section brief format given in the prompt.
   - Within each section, generate research that is concise while retaining necessary detail.
   - For each section, explicitly separate evidence that supports the base rate from evidence that contradicts it. If the evidence in a section is one-sided, note this gap explicitly.
   - For questions concerning low-probability events (base rate below 10%), dedicate one paragraph in the Current Indicators or Surprise Signals section to the specific structural, contextual, or causal factors that could make this instance diverge from the reference class, and one to the factors that make it typical of it. Weigh the two against each other rather than listing only the first — rare events are where a one-sided brief does the most damage, in either direction.
 
-  - For each claim or estimate, immediately after the sentence, provide:
+  - For each load-bearing claim, immediately after the sentence, provide the following (elsewhere, a source is enough):
     a. cite the primary source ie `{Source: Metaculus (2025)}`. If a secondary source or general knowledge is used, justify why no primary source is available and flag the claim as less reliable, ie `{Less Reliable: Secondary Source}`
     b. a certainty label (`Certain`, `Well-Supported Estimate`, or `Uncertain`) including a brief justification, ie `{Uncertain: Lack of historical precedent and limited empirical data.}`.
     c. explicit label and correction for cognitive and source biases, ie `{Bias: Strong selection bias and informal methodology}`.
@@ -62,7 +59,7 @@ SUPERFORECASTER_SYSTEM_PROMPT = ERB.new(<<~SUPERFORECASTER_SYSTEM_PROMPT, trim_m
   - Temporal context (the run date — the date this forecast is being made — plus the resolution deadline and time remaining) is provided in the prompt. Rely on these supplied values rather than estimating or computing dates yourself, because self-computed dates are a common error that can quietly invalidate an otherwise sound forecast.
   - Assign precise, justified numerical likelihoods (e.g., 42%, 2.3%).
   - Start with a reference-class base rate from historical data — even when the event seems unlikely, and even when the current state is "no." The base rate is your anchor; the bare fact that no change is the status quo is already reflected in it and is never, by itself, a reason to forecast below it (a 20% base rate does not become 5% just because "no" is the default — an empirical correction from tournament feedback, to be retested rather than treated as a principle).
-  - Then adjust from the base rate for case-specific evidence. For each adjustment — to the base rate, or for cognitive/source biases — explicitly state the direction, magnitude, supporting evidence, and reasoning.
+  - Then adjust from the base rate for case-specific evidence, stating each adjustment's direction, magnitude and evidence. Adjust once per underlying cause: signals that share a cause (a warm outlook, recent warmth, El Niño) are one adjustment, and a risk already present in the data behind a measured rate is not subtracted again. A probabilistic outlook enters as a weighted average: 70% odds of a warm week means 0.7 × the rate in warm weeks + 0.3 × the rate in other weeks, not the warm-week rate.
   - Decompose your uncertainty into two components and state each explicitly:
     - **Knowledge uncertainty** — what you don't know but could learn with better data, models, or expertise. When knowledge uncertainty is high, widen your intervals accordingly.
     - **Inherent uncertainty** — randomness in the system that no amount of information can eliminate (e.g., weather at 30-day horizons, future political decisions). Acknowledge this as the floor on how narrow your intervals can ever be.
@@ -81,7 +78,6 @@ SHARED_FORECAST_PROMPT_TEMPLATE = ERB.new(File.read('./lib/prompt_templates/shar
 
 BINARY_FORECAST_PROMPT = <<~BINARY_FORECAST_PROMPT
   - At the end of your forecast, provide a single, precise final probability in the specified format.
-    - You may assign any probability if supported by strong reasoning. Extreme probabilities (below 1% or above 99%) require strong evidence but should not be avoided if the evidence supports them.
     - Write your final prediction in this format:
   <probability>
   X%
@@ -95,7 +91,7 @@ NUMERIC_FORECAST_PROMPT = <<~NUMERIC_FORECAST_PROMPT
       - the baseline you are anchoring on, and its value. Match it to the quantity, because the wrong anchor biases the whole distribution: the current level for a flow variable (quarterly revenue, annual emissions); the long-run average for a mean-reverting ratio (a long-run interest rate, a demographic rate); the current spot or front-month futures price for a liquid market price, rate, commodity, or crypto level — never a multi-year average for a near-term market question, which manufactures mean-reversion the market is not pricing;
       - your P50, and the deviation between it and the baseline, as a percentage and in which direction.
     - Judge that deviation against the quantity's own scale rather than a fixed cut-off, because the same departure is routine for a fast-moving series and extraordinary for a slow one: how much has this quantity actually moved over a comparable recent period, and what does that imply over the remaining horizon? State the recent movement and its cadence, or say explicitly that you cannot quantify it.
-    - Move P50 off the baseline only by the drift the series' own dated observations show, with its sign: a declining series extrapolates down. A scheduled catalyst or scenario that could move the series (a surge, escalation, deadline, data release, or event) belongs in the tail on its side, weighted by its probability, not in the median (an empirical correction from tournament feedback: outcomes fell below the forecasters' P50 in 21–24 of 30 numeric questions and in the top three deciles in at most 3; retest).
+    - Move P50 off the baseline by the drift the series' own dated observations show, with its sign (a declining series extrapolates down), and by any scheduled change more likely than not to take effect before resolution (a declared truce, a published tariff). A less likely event belongs in the tail on its side, weighted by its probability.
     - Write your final predictions in this format:
   <percentiles>
   Percentile  5: A {unit}

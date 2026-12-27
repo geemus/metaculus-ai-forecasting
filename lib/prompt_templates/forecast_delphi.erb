@@ -33,7 +33,7 @@ The current Metaculus community forecast is shown below. The crowd may have iden
 <%- if @mechanical_baseline -%>
 # Mechanical aggregate (for reference)
 
-The raw forecasts above have been pooled using a calibrated mechanical aggregator (log-odds mean for binary/multiple-choice; quantile average for numeric/discrete). This is **one input among several** — not a target to converge toward. Diverging from it is expected when the reasoning on one side is stronger. Use it to calibrate whether your revision moves you closer to or further from the center of gravity, but weight it below individual reasoning quality.
+The raw forecasts above have been pooled using a calibrated mechanical aggregator (log-odds mean for binary/multiple-choice; quantile average for numeric/discrete). This is a reference point, not a target.
 
 <baseline>
 <%= @mechanical_baseline %>
